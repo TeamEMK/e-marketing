@@ -672,6 +672,75 @@ const _startupMigrationsPromise = (async () => {
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
   await sa(`ALTER TABLE leave_requests ADD COLUMN dates_json TEXT DEFAULT NULL AFTER to_date`);
 
+  // ── Phone attendance (WebAuthn punch in / punch out) ──────────
+  //
+  // A credential is bound to ONE phone: the fingerprint never leaves the
+  // handset and never reaches us. What we store is the phone's public key, so
+  // a punch proves "the phone this employee registered, unlocked by whoever
+  // the phone trusts" — not whose finger it was. The approval flow below is
+  // what keeps that honest: a second phone cannot start punching until an
+  // admin says so, otherwise two people could register on one handset.
+  await sa(`CREATE TABLE IF NOT EXISTS webauthn_credentials (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    credential_id VARCHAR(255) NOT NULL UNIQUE,
+    public_key TEXT NOT NULL,
+    sign_count BIGINT UNSIGNED DEFAULT 0,
+    transports VARCHAR(120) DEFAULT '',
+    device_label VARCHAR(120) DEFAULT '',
+    status ENUM('pending','active','revoked') DEFAULT 'pending',
+    approved_by INT DEFAULT NULL,
+    approved_at DATETIME NULL DEFAULT NULL,
+    last_used_at DATETIME NULL DEFAULT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_user (user_id),
+    INDEX idx_status (status)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+
+  // A WebAuthn challenge is issued by one request and verified by the next.
+  // On Vercel those are two different instances, so it cannot live in memory.
+  // purpose keeps a registration challenge from being spent on a punch.
+  await sa(`CREATE TABLE IF NOT EXISTS webauthn_challenges (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    challenge VARCHAR(255) NOT NULL,
+    purpose ENUM('register','punch') NOT NULL,
+    expires_at DATETIME NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_user_purpose (user_id, purpose),
+    INDEX idx_expires (expires_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+
+  // One row per punch, append-only — a correction is a new row with
+  // source='manual', never an edit, so the month-end report can always show
+  // what the phone actually recorded next to what an admin changed it to.
+  //
+  // punch_date / punch_at are IST wall-clock, written by the app rather than
+  // by MySQL: every other date in this system is an IST 'YYYY-MM-DD' string
+  // and the report has to join on it. source leaves room for the biometric
+  // machine later without a second table.
+  await sa(`CREATE TABLE IF NOT EXISTS attendance_punches (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    punch_date DATE NOT NULL,
+    punch_at DATETIME NOT NULL,
+    direction ENUM('in','out') NOT NULL,
+    source ENUM('phone','device','manual') DEFAULT 'phone',
+    credential_id VARCHAR(255) DEFAULT NULL,
+    device_label VARCHAR(120) DEFAULT '',
+    lat DECIMAL(10,7) DEFAULT NULL,
+    lng DECIMAL(10,7) DEFAULT NULL,
+    accuracy_m INT DEFAULT NULL,
+    within_geofence TINYINT(1) DEFAULT NULL,
+    ip VARCHAR(64) DEFAULT '',
+    user_agent VARCHAR(255) DEFAULT '',
+    note TEXT DEFAULT NULL,
+    created_by INT DEFAULT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_user_date (user_id, punch_date),
+    INDEX idx_date (punch_date)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+
   // ── Column additions (safe ALTERs from previous versions) ─────
   await sa(`ALTER TABLE fms_sheets ADD COLUMN fms_name VARCHAR(255) DEFAULT '' AFTER id`);
   await sa(`ALTER TABLE fms_steps ADD COLUMN show_cols TEXT AFTER extra_col`);
@@ -11333,6 +11402,430 @@ app.put('/api/theme', requireAuth, async (req, res) => {
       [APP_THEME_KEY, theme]
     );
     res.json({ success: true, ...(await readCompanyTheme()) });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// ══════════════════════════════════════════════════════
+// PHONE ATTENDANCE — registering a phone (WebAuthn)
+// ══════════════════════════════════════════════════════
+// The fingerprint never leaves the handset. What we keep is the phone's public
+// key, so a later punch proves "this registered phone, unlocked by whoever the
+// phone trusts" — NOT whose finger it was. That is the same assurance a bank
+// app gives, and it is weaker than a biometric machine; the approval rule
+// below is what keeps it honest.
+//
+// FIRST phone for a user is active immediately — at rollout nobody has a
+// device yet and gating all of them behind an admin would stall the whole
+// team on day one. EVERY LATER phone lands as 'pending' and cannot punch
+// until an admin approves it (step 5), which is what stops two people
+// registering on one handset. A lost phone is revoked, not deleted, so the
+// punches it already made keep their audit trail.
+const { generateRegistrationOptions, verifyRegistrationResponse } = require('@simplewebauthn/server');
+
+// WebAuthn ties a credential to one exact hostname ("RP ID") and refuses to
+// work across origins. We read it from the request rather than hard-coding, so
+// localhost, the Vercel preview and the real domain each work — but ONLY over
+// https (or localhost), which the browser enforces anyway. Set
+// ATTENDANCE_RP_ID when the app is ever served from more than one hostname,
+// because a credential registered on one will not verify on the other.
+function webauthnContext(req) {
+  const origin = req.headers.origin || `https://${req.headers.host}`;
+  let rpID;
+  try { rpID = new URL(origin).hostname; }
+  catch (e) { rpID = (req.headers.host || '').split(':')[0]; }
+  return { origin, rpID: process.env.ATTENDANCE_RP_ID || rpID };
+}
+
+// Challenges are single-use and short-lived. Clearing the user's older ones
+// first means a half-finished attempt (phone put down mid-prompt) cannot be
+// replayed later, and keeps the table from growing without bound.
+async function issueChallenge(userId, challenge, purpose) {
+  await db.query('DELETE FROM webauthn_challenges WHERE user_id=? AND purpose=?', [userId, purpose]);
+  await db.query(
+    `INSERT INTO webauthn_challenges (user_id, challenge, purpose, expires_at)
+     VALUES (?,?,?, DATE_ADD(NOW(), INTERVAL 5 MINUTE))`,
+    [userId, challenge, purpose]);
+}
+
+// Reads the challenge back and spends it, whatever the verification result —
+// a failed attempt must not leave a reusable challenge behind.
+async function consumeChallenge(userId, purpose) {
+  const [rows] = await db.query(
+    `SELECT challenge FROM webauthn_challenges
+      WHERE user_id=? AND purpose=? AND expires_at > NOW()
+      ORDER BY id DESC LIMIT 1`, [userId, purpose]);
+  await db.query('DELETE FROM webauthn_challenges WHERE user_id=? AND purpose=?', [userId, purpose]);
+  return rows.length ? rows[0].challenge : null;
+}
+
+// Step 1 of registration: the browser asks what kind of credential to make.
+app.post('/api/attendance/device/options', requireAuth, async (req, res) => {
+  try {
+    const { rpID } = webauthnContext(req);
+    const [[user]] = await db.query('SELECT id, name, email FROM users WHERE id=?', [req.session.userId]);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    // Phones already registered are excluded, so tapping "register" twice on
+    // the same handset updates nothing and the browser says "already set up"
+    // instead of silently creating a second, pending credential the user then
+    // has to wait for an admin to approve.
+    const [existing] = await db.query(
+      `SELECT credential_id, transports FROM webauthn_credentials
+        WHERE user_id=? AND status <> 'revoked'`, [req.session.userId]);
+
+    const options = await generateRegistrationOptions({
+      rpName: 'E-Marketing MIS',
+      rpID,
+      userName: user.email,
+      userDisplayName: user.name,
+      attestationType: 'none',
+      excludeCredentials: existing.map(c => ({
+        id: c.credential_id,
+        transports: c.transports ? c.transports.split(',') : undefined
+      })),
+      authenticatorSelection: {
+        // 'platform' = the fingerprint/face built into THIS phone, not a USB
+        // key — and userVerification 'required' is what makes the phone
+        // actually ask for the fingerprint instead of just unlocking silently.
+        authenticatorAttachment: 'platform',
+        residentKey: 'preferred',
+        userVerification: 'required'
+      }
+    });
+
+    await issueChallenge(req.session.userId, options.challenge, 'register');
+    res.json(options);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Step 2 of registration: the browser sends back what the phone signed.
+app.post('/api/attendance/device/verify', requireAuth, async (req, res) => {
+  try {
+    const { origin, rpID } = webauthnContext(req);
+    const { response, deviceLabel } = req.body || {};
+    if (!response) return res.status(400).json({ error: 'response required' });
+
+    const expectedChallenge = await consumeChallenge(req.session.userId, 'register');
+    if (!expectedChallenge) return res.status(400).json({ error: 'Challenge expired — please try again' });
+
+    // The library throws for anything malformed, and its messages are written
+    // for a developer ("Unexpected registration response type: undefined").
+    // The real text goes to the log; the user gets something they can act on.
+    let verification;
+    try {
+      verification = await verifyRegistrationResponse({
+        response,
+        expectedChallenge,
+        expectedOrigin: origin,
+        expectedRPID: rpID,
+        requireUserVerification: true
+      });
+    } catch (e) {
+      console.error('WebAuthn registration failed:', e.message);
+      return res.status(400).json({ error: 'Could not verify this phone — please try registering again' });
+    }
+    if (!verification.verified || !verification.registrationInfo) {
+      return res.status(400).json({ error: 'Could not verify this phone' });
+    }
+
+    const cred = verification.registrationInfo.credential;
+    const [[{ n }]] = await db.query(
+      `SELECT COUNT(*) AS n FROM webauthn_credentials WHERE user_id=? AND status <> 'revoked'`,
+      [req.session.userId]);
+    const status = n === 0 ? 'active' : 'pending';
+
+    await db.query(
+      `INSERT INTO webauthn_credentials
+         (user_id, credential_id, public_key, sign_count, transports, device_label, status, approved_at)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      [req.session.userId,
+       cred.id,
+       Buffer.from(cred.publicKey).toString('base64url'),
+       cred.counter || 0,
+       (cred.transports || []).join(','),
+       String(deviceLabel || '').slice(0, 120),
+       status,
+       status === 'active' ? new Date() : null]);
+
+    res.json({
+      ok: true,
+      status,
+      message: status === 'active'
+        ? 'Phone registered. You can punch in from this phone now.'
+        : 'Phone registered. An admin has to approve it before you can punch from it.'
+    });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// ══════════════════════════════════════════════════════
+// PHONE ATTENDANCE — punching in and out
+// ══════════════════════════════════════════════════════
+const { generateAuthenticationOptions, verifyAuthenticationResponse } = require('@simplewebauthn/server');
+
+// Minimum gap between two punches. A double-tap, a retried request on a bad
+// signal, or the user pressing the button again because nothing seemed to
+// happen must not turn one arrival into an in/out pair.
+const PUNCH_MIN_GAP_SECONDS = 60;
+
+// Office centre + radius, once an admin sets them. Deliberately absent for
+// now: rather than guess from the postal address, the centre is to be derived
+// from where real punches actually cluster after a few weeks. While these are
+// unset, within_geofence stays NULL — "not measured", which is different from
+// "measured and outside".
+async function officeGeo() {
+  try {
+    const [rows] = await db.query(
+      `SELECT key_name, value FROM app_settings
+        WHERE key_name IN ('office_lat','office_lng','office_radius_m')`);
+    const m = Object.fromEntries(rows.map(r => [r.key_name, parseFloat(r.value)]));
+    if (!isFinite(m.office_lat) || !isFinite(m.office_lng)) return null;
+    return { lat: m.office_lat, lng: m.office_lng, radius: isFinite(m.office_radius_m) ? m.office_radius_m : 150 };
+  } catch (e) { return null; }
+}
+
+// Straight-line distance in metres. Good enough at office scale — the error
+// against a proper geodesic calculation is centimetres over a few hundred
+// metres, far below the 20-50 m that phone GPS drifts indoors anyway.
+function metresBetween(lat1, lng1, lat2, lng2) {
+  const R = 6371000, toRad = d => d * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1), dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2
+    + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+// Is this user on a work-from-home day? Matches usersOnLeaveSet's reading of
+// dates_json (scattered days, older requests covering their whole range) and
+// its status rule — anything not rejected counts, because WFH is routinely
+// filed late and a pending request still describes where the person is.
+async function isWfhOn(userId, dateStr) {
+  try {
+    const [rows] = await db.query(
+      `SELECT dates_json FROM leave_requests
+        WHERE user_id=? AND status <> 'rejected' AND leave_type='work_from_home'
+          AND from_date <= ? AND to_date >= ?`, [userId, dateStr, dateStr]);
+    for (const r of rows) {
+      let days = null;
+      try {
+        const list = JSON.parse(r.dates_json || 'null');
+        if (Array.isArray(list) && list.length) days = list.map(d => String((d && d.date) || d || '').slice(0, 10));
+      } catch (e) {}
+      if (!days || days.includes(dateStr)) return true;
+    }
+    return false;
+  } catch (e) { return false; }
+}
+
+// IST wall-clock, matching every other date in this system.
+function istParts() {
+  const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  return { date: ist.toISOString().slice(0, 10), at: ist.toISOString().slice(0, 19).replace('T', ' ') };
+}
+
+// The direction is decided by the SERVER from what is already on record, not
+// by the button the user pressed: first punch of the day is 'in', and after
+// that it alternates. A phone that sends the wrong direction — stale page,
+// replayed request — cannot create an impossible day.
+async function nextDirection(userId, dateStr) {
+  const [rows] = await db.query(
+    `SELECT direction, punch_at FROM attendance_punches
+      WHERE user_id=? AND punch_date=? ORDER BY punch_at DESC, id DESC LIMIT 1`,
+    [userId, dateStr]);
+  if (!rows.length) return { direction: 'in', last: null };
+  return { direction: rows[0].direction === 'in' ? 'out' : 'in', last: rows[0] };
+}
+
+// Step 1 of a punch: the browser asks for a challenge to sign.
+app.post('/api/attendance/punch/options', requireAuth, async (req, res) => {
+  try {
+    const { rpID } = webauthnContext(req);
+    const [creds] = await db.query(
+      `SELECT credential_id, transports FROM webauthn_credentials
+        WHERE user_id=? AND status='active'`, [req.session.userId]);
+
+    // Separate messages, because the fix is different: register a phone, or
+    // go chase an admin.
+    if (!creds.length) {
+      const [[{ n }]] = await db.query(
+        `SELECT COUNT(*) AS n FROM webauthn_credentials WHERE user_id=? AND status='pending'`,
+        [req.session.userId]);
+      return res.status(400).json({
+        error: n ? 'Your phone is waiting for admin approval' : 'No phone registered yet',
+        needsRegistration: !n
+      });
+    }
+
+    const options = await generateAuthenticationOptions({
+      rpID,
+      userVerification: 'required',
+      allowCredentials: creds.map(c => ({
+        id: c.credential_id,
+        transports: c.transports ? c.transports.split(',') : undefined
+      }))
+    });
+    await issueChallenge(req.session.userId, options.challenge, 'punch');
+    res.json(options);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Step 2 of a punch: the signed response comes back and the punch is written.
+app.post('/api/attendance/punch/verify', requireAuth, async (req, res) => {
+  try {
+    const { origin, rpID } = webauthnContext(req);
+    const { response, lat, lng, accuracy } = req.body || {};
+    if (!response) return res.status(400).json({ error: 'response required' });
+
+    const expectedChallenge = await consumeChallenge(req.session.userId, 'punch');
+    if (!expectedChallenge) return res.status(400).json({ error: 'Challenge expired — please try again' });
+
+    const [[cred]] = await db.query(
+      `SELECT * FROM webauthn_credentials
+        WHERE credential_id=? AND user_id=? AND status='active'`,
+      [response.id, req.session.userId]);
+    if (!cred) return res.status(400).json({ error: 'This phone is not approved for punching' });
+
+    let verification;
+    try {
+      verification = await verifyAuthenticationResponse({
+        response,
+        expectedChallenge,
+        expectedOrigin: origin,
+        expectedRPID: rpID,
+        requireUserVerification: true,
+        credential: {
+          id: cred.credential_id,
+          publicKey: Buffer.from(cred.public_key, 'base64url'),
+          counter: Number(cred.sign_count) || 0,
+          transports: cred.transports ? cred.transports.split(',') : undefined
+        }
+      });
+    } catch (e) {
+      console.error('WebAuthn punch failed:', e.message);
+      return res.status(400).json({ error: 'Could not verify the fingerprint — please try again' });
+    }
+    if (!verification.verified) return res.status(400).json({ error: 'Could not verify the fingerprint' });
+
+    const { date, at } = istParts();
+    const { direction, last } = await nextDirection(req.session.userId, date);
+
+    // Double-tap guard. Deliberately NOT an error the user has to resolve:
+    // their punch is already recorded, so we say so and return the same state.
+    if (last) {
+      const [[{ gap }]] = await db.query('SELECT TIMESTAMPDIFF(SECOND, ?, ?) AS gap', [last.punch_at, at]);
+      if (gap !== null && gap < PUNCH_MIN_GAP_SECONDS) {
+        return res.json({
+          ok: true, duplicate: true, direction: last.direction,
+          message: `Already punched ${last.direction} a moment ago`
+        });
+      }
+    }
+
+    // Location is recorded, never enforced — see the note on officeGeo().
+    let within = null, distance = null;
+    const geo = await officeGeo();
+    if (geo && isFinite(lat) && isFinite(lng)) {
+      distance = Math.round(metresBetween(lat, lng, geo.lat, geo.lng));
+      within = distance <= geo.radius ? 1 : 0;
+    }
+    const wfh = await isWfhOn(req.session.userId, date);
+    if (wfh) within = null; // a WFH day has no office to be inside of
+
+    await db.query(
+      `INSERT INTO attendance_punches
+         (user_id, punch_date, punch_at, direction, source, credential_id, device_label,
+          lat, lng, accuracy_m, within_geofence, ip, user_agent, created_by)
+       VALUES (?,?,?,?,'phone',?,?,?,?,?,?,?,?,?)`,
+      [req.session.userId, date, at, direction, cred.credential_id, cred.device_label,
+       isFinite(lat) ? lat : null, isFinite(lng) ? lng : null,
+       isFinite(accuracy) ? Math.round(accuracy) : null, within,
+       (req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64),
+       String(req.headers['user-agent'] || '').slice(0, 255), req.session.userId]);
+
+    await db.query(
+      `UPDATE webauthn_credentials SET sign_count=?, last_used_at=NOW() WHERE id=?`,
+      [verification.authenticationInfo?.newCounter ?? cred.sign_count, cred.id]);
+
+    res.json({
+      ok: true, direction, punched_at: at, wfh,
+      distance_m: distance, within_geofence: within,
+      message: direction === 'in' ? 'Punched in' : 'Punched out'
+    });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Today's punches for the caller — what the Attendance page shows, and what
+// decides whether the button reads "Punch In" or "Punch Out".
+app.get('/api/attendance/today', requireAuth, async (req, res) => {
+  try {
+    const { date } = istParts();
+    const [rows] = await db.query(
+      `SELECT id, direction, source, DATE_FORMAT(punch_at,'%H:%i') AS time,
+              within_geofence
+         FROM attendance_punches
+        WHERE user_id=? AND punch_date=? ORDER BY punch_at ASC, id ASC`,
+      [req.session.userId, date]);
+    const { direction } = await nextDirection(req.session.userId, date);
+    res.json({ date, next: direction, punches: rows, wfh: await isWfhOn(req.session.userId, date) });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// ── Admin: approving and revoking phones ──────────────
+// A phone that nobody approves cannot punch, so this list is the gate that
+// makes the whole scheme trustworthy: it is where "two people registered on
+// one handset" gets caught. Revoked phones stay in the table — their punches
+// have to keep an owner — and are listed separately so a revoke can be undone
+// if it was a mistake.
+app.get('/api/attendance/admin/devices', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const [rows] = await db.query(
+      `SELECT c.id, c.device_label, c.status, c.user_id,
+              u.name AS user_name, COALESCE(u.department,'') AS department,
+              DATE_FORMAT(c.created_at,'%Y-%m-%d %H:%i') AS registered_at,
+              DATE_FORMAT(c.last_used_at,'%Y-%m-%d %H:%i') AS last_used_at,
+              a.name AS approved_by_name,
+              (SELECT COUNT(*) FROM attendance_punches p WHERE p.credential_id = c.credential_id) AS punches
+         FROM webauthn_credentials c
+         JOIN users u ON u.id = c.user_id
+         LEFT JOIN users a ON a.id = c.approved_by
+        ORDER BY FIELD(c.status,'pending','active','revoked'), c.created_at DESC`);
+    res.json(rows);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.put('/api/attendance/admin/devices/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const action = String((req.body || {}).action || '');
+    if (!['approve', 'revoke'].includes(action)) return res.status(400).json({ error: 'action must be approve or revoke' });
+
+    const [[cred]] = await db.query('SELECT * FROM webauthn_credentials WHERE id=?', [req.params.id]);
+    if (!cred) return res.status(404).json({ error: 'Device not found' });
+
+    if (action === 'approve') {
+      await db.query(
+        `UPDATE webauthn_credentials SET status='active', approved_by=?, approved_at=NOW() WHERE id=?`,
+        [req.session.userId, cred.id]);
+    } else {
+      // Deliberately not a DELETE: the punches this phone already made must
+      // keep pointing at a real credential row.
+      await db.query(
+        `UPDATE webauthn_credentials SET status='revoked', approved_by=?, approved_at=NOW() WHERE id=?`,
+        [req.session.userId, cred.id]);
+    }
+    res.json({ ok: true, status: action === 'approve' ? 'active' : 'revoked' });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// The phones this user has registered — drives the "my devices" list.
+app.get('/api/attendance/devices', requireAuth, async (req, res) => {
+  try {
+    const [rows] = await db.query(
+      `SELECT id, device_label, status, transports,
+              DATE_FORMAT(created_at,'%Y-%m-%d %H:%i') AS registered_at,
+              DATE_FORMAT(last_used_at,'%Y-%m-%d %H:%i') AS last_used_at
+         FROM webauthn_credentials
+        WHERE user_id=? AND status <> 'revoked'
+        ORDER BY id DESC`, [req.session.userId]);
+    res.json(rows);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 

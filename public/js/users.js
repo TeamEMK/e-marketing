@@ -777,6 +777,18 @@ function loadProfilePage() {
   if (root && !PROFILE_REACT) emkReactMount('profile', root);
 }
 
+// Attendance (frontend/src/pages/Attendance.jsx) — phone punch in / punch out.
+// Mounted once, like Profile; the page reloads its own data when it mounts.
+let ATTENDANCE_REACT = false;
+function loadAttendancePage() {
+  const root = document.getElementById('attendanceRoot');
+  if (!root || ATTENDANCE_REACT) return;
+  // The flag is set from the result, not before the call: a mount that failed
+  // (bundle did not load) must be retried the next time the page is opened,
+  // not remembered as done.
+  emkReactMount('attendance', root).then(ok => { ATTENDANCE_REACT = !!ok; });
+}
+
 // ══════════════════════════════════════════════════════
 // 📆 MONDAY WEEKLY CHECK-IN
 // ══════════════════════════════════════════════════════
