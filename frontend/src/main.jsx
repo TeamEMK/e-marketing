@@ -16,6 +16,7 @@ const PAGES = {
   fmsadd: lazy(() => import('./pages/FmsAdd.jsx')),
   fmssteps: lazy(() => import('./pages/FmsSteps.jsx')),
   leaves: lazy(() => import('./pages/LeaveTracker.jsx')),
+  attendance: lazy(() => import('./pages/Attendance.jsx')),
   logs: lazy(() => import('./pages/Logs.jsx')),
   enquiry: lazy(() => import('./pages/Enquiry.jsx')),
   compliance: lazy(() => import('./pages/Compliance.jsx')),
