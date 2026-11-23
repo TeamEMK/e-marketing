@@ -98,86 +98,9 @@ function renderUsersTable(users) {
     if (USERS_REACT) return USERS_REACT(users);
     return emkReactMount('users', tbody);
   }
-  if (!users.length) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:24px;color:#94a3b8">No users found</td></tr>`;
-    return;
-  }
-  // Store all users in map so openEditUser(id) can safely retrieve data
-  users.forEach(u => { _usersMap[u.id] = u; });
-  const roleLabel = r => r==='admin'?'👑 Admin':r==='hod'?'🏢 HOD':r==='pc'?'🖥️ PC':'👤 User';
-  tbody.innerHTML = users.map(u=>{
-    const userRole = u.user_role || u.role;
-    const showBoth = userRole !== u.role;
-    return `
-    <tr>
-      <td style="font-weight:600">${esc(u.name)}</td>
-      <td style="color:#64748b">${esc(u.email)}</td>
-      <td style="color:#64748b">${esc(u.phone||'—')}</td>
-      <td style="color:#64748b">${esc(u.department||'—')}</td>
-      <td>
-        <span class="role-badge ${['admin','hod','pc','user'].includes(u.role)?u.role:'user'}" title="App Role — permissions">${roleLabel(u.role)}</span>
-        ${showBoth ? `<br><span class="role-badge ${['admin','hod','pc','user'].includes(userRole)?userRole:'user'}" style="font-size:10px;margin-top:3px;display:inline-block;opacity:.85" title="User Role — leave hierarchy">→ ${roleLabel(userRole)}</span>` : ''}
-      </td>
-      <td>
-        <button class="action-btn edit" onclick="openEditUser(${u.id})">Edit</button>
-        <button class="action-btn delete" style="margin-left:6px" onclick="deactivateUser(${u.id})">Deactivate</button>
-      </td>
-    </tr>`;
-  }).join('');
-}
-
-function _setWeekOff(s) {
-  const offs = (s||'').split(',').map(x=>x.trim()).filter(Boolean);
-  document.querySelectorAll('.woff-cb').forEach(cb => { cb.checked = offs.includes(cb.value); });
-}
-function _getWeekOff() {
-  return [...document.querySelectorAll('.woff-cb:checked')].map(cb=>cb.value).join(',');
 }
 
 // Extra Off — stored as JSON: [{day:6, weeks:[2,4]}]
-let _extraOffData = [];
-
-function _renderExtraOffList() {
-  const dayNames = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-  const weekNames = {1:'1st',2:'2nd',3:'3rd',4:'4th',5:'5th'};
-  const container = document.getElementById('extraOffList');
-  if (!container) return;
-  container.innerHTML = _extraOffData.map((item,i) => `
-    <div style="display:flex;align-items:center;gap:6px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:6px 10px">
-      <span style="font-size:12px;flex:1">
-        <strong>${item.weeks.map(w=>weekNames[w]).join(', ')}</strong> ${dayNames[item.day]}
-      </span>
-      <select onchange="_extraOffData[${i}].day=parseInt(this.value);_renderExtraOffList()"
-        style="padding:3px 6px;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;font-family:'Inter',sans-serif;outline:none">
-        ${[0,1,2,3,4,5,6].map(d=>`<option value="${d}" ${item.day===d?'selected':''}>${dayNames[d]}</option>`).join('')}
-      </select>
-      <div style="display:flex;gap:3px">
-        ${[1,2,3,4,5].map(w=>`
-          <label style="display:flex;align-items:center;gap:2px;font-size:11px;cursor:pointer;text-transform:none;letter-spacing:0">
-            <input type="checkbox" ${item.weeks.includes(w)?'checked':''}
-              onchange="if(this.checked)_extraOffData[${i}].weeks.push(${w});else _extraOffData[${i}].weeks=_extraOffData[${i}].weeks.filter(x=>x!==${w});_renderExtraOffList()"
-              style="accent-color:#4f46e5;width:12px;height:12px"/>
-            ${weekNames[w]}
-          </label>`).join('')}
-      </div>
-      <button type="button" onclick="_extraOffData.splice(${i},1);_renderExtraOffList()"
-        style="background:none;border:none;color:#ef4444;cursor:pointer;font-size:14px;padding:0 2px">✕</button>
-    </div>`).join('');
-}
-
-function addExtraOff() {
-  _extraOffData.push({ day: 6, weeks: [2,4] }); // default: 2nd & 4th Saturday
-  _renderExtraOffList();
-}
-
-function _setExtraOff(jsonStr) {
-  try { _extraOffData = jsonStr ? JSON.parse(jsonStr) : []; } catch(e) { _extraOffData = []; }
-  _renderExtraOffList();
-}
-
-function _getExtraOff() {
-  return JSON.stringify(_extraOffData.filter(e => e.weeks.length > 0));
-}
 
 // Page list shared by the user modal. Loaded once from /api/access/pages.
 let _accessPages = null;
@@ -187,22 +110,6 @@ async function ensureAccessPages() {
   _accessPages = Array.isArray(r) ? r : [];
   return _accessPages;
 }
-async function renderExtraAccessGrid(currentAccess) {
-  const grid = document.getElementById('uExtraAccessGrid');
-  if (!grid) return;
-  const pages = await ensureAccessPages();
-  const set = new Set(Array.isArray(currentAccess) ? currentAccess : []);
-  grid.innerHTML = pages.map(p => `
-    <label style="display:flex;align-items:center;gap:6px;padding:6px 8px;background:#fff;border:1px solid #e2e8f0;border-radius:6px;cursor:pointer;font-weight:500;color:#374151">
-      <input type="checkbox" class="u-extra-access" value="${p.key}" ${set.has(p.key) ? 'checked' : ''} style="accent-color:#4f46e5;width:14px;height:14px;cursor:pointer">
-      ${p.label}
-    </label>
-  `).join('');
-}
-function readExtraAccessFromForm() {
-  return [...document.querySelectorAll('#uExtraAccessGrid .u-extra-access:checked')].map(el => el.value);
-}
-
 // Departments are not their own table — every list of them in this app
 // (this picker, Client Master's handler-department filter, the Add Client
 // handler dropdown) is derived the same way: distinct, non-empty
@@ -213,36 +120,6 @@ function readExtraAccessFromForm() {
 // an admin added before anyone is in them (withExtraDepts; Users → Departments).
 function uDeptList() {
   return withExtraDepts(Object.values(_usersMap).map(u => (u.department || '').trim()).filter(Boolean));
-}
-
-// selected: the department to preselect — '' for a blank Add User form, or
-// the user's current department when editing. A value that exists in the
-// list selects normally; one that does not (a department only that one
-// legacy row still carries) falls back to the free-text box rather than
-// silently dropping it, so editing an old user never erases their department
-// just by opening the form.
-function uPopulateDeptSelect(selected) {
-  const sel = document.getElementById('uDeptSelect');
-  const txt = document.getElementById('uDepartment');
-  if (!sel || !txt) return;
-  const depts = uDeptList();
-  sel.innerHTML = '<option value="">— Select Department —</option>' +
-    depts.map(d => `<option value="${dtEscape(d)}">${dtEscape(d)}</option>`).join('') +
-    '<option value="__new__">+ Add New Department</option>';
-  const val = (selected || '').trim();
-  if (!val) { sel.value = ''; txt.style.display = 'none'; txt.value = ''; }
-  else if (depts.includes(val)) { sel.value = val; txt.style.display = 'none'; txt.value = val; }
-  else { sel.value = '__new__'; txt.style.display = ''; txt.value = val; }
-}
-
-// Picking an existing department copies it straight into #uDepartment, which
-// stays the single value saveUser() actually reads — the select is only how
-// it gets set. "+ Add New Department" reveals the text box instead.
-function uDeptSelectChange() {
-  const sel = document.getElementById('uDeptSelect');
-  const txt = document.getElementById('uDepartment');
-  if (sel.value === '__new__') { txt.style.display = ''; txt.value = ''; txt.focus(); }
-  else { txt.style.display = 'none'; txt.value = sel.value; }
 }
 
 // The Add / Edit User form is React (frontend/src/pages/UserForm.jsx, in
@@ -260,87 +137,12 @@ function _userFormReact(data) {
 
 function openAddUser() {
   if (_userFormReact({ user: null, depts: uDeptList() })) return;
-  document.getElementById('userModalTitle').textContent='Add User';
-  ['editUserId','uName','uEmail','uNotifEmail','uPhone','uDepartment','uPosition','uPassword','uBirthday','uJoiningDate'].forEach(id=>document.getElementById(id).value='');
-  uPopulateDeptSelect('');
-  // Position is not stored on the user — it only feeds the WhatsApp welcome
-  // announcement, so it shows on Add and stays hidden on Edit.
-  document.getElementById('uPositionGroup').style.display='';
-  document.getElementById('uRole').value='user';
-  document.getElementById('uUserRole').value='user';
-  document.getElementById('pwdOptional').style.display='none';
-  document.getElementById('uBirthdayReq').style.display='inline';
-  document.getElementById('uJoiningReq').style.display='inline';
-  document.getElementById('userErr').style.display='none';
-  document.getElementById('userSuccess').style.display='none';
-  document.getElementById('uExcludeReminder').checked = false;
-  renderExtraAccessGrid([]);
-  document.getElementById('userModal').classList.add('open');
 }
 
 function openEditUser(id) {
   const u = _usersMap[id];
   if (!u) { appAlert('User data not found. Please refresh the page.'); return; }
   if (_userFormReact({ user: u, depts: uDeptList() })) return;
-  document.getElementById('userModalTitle').textContent='Edit User';
-  document.getElementById('editUserId').value=u.id;
-  document.getElementById('uName').value=u.name||'';
-  document.getElementById('uEmail').value=u.email||'';
-  document.getElementById('uNotifEmail').value=u.notification_email||'';
-  document.getElementById('uPhone').value=u.phone||'';
-  uPopulateDeptSelect(u.department||'');
-  document.getElementById('uPosition').value='';
-  document.getElementById('uPositionGroup').style.display='none';
-  // The API returns these as full ISO timestamps, which a date input cannot
-  // parse — without the split the field renders blank even when a date is
-  // stored, and saving would then wipe it. Same trim the Profile page does.
-  document.getElementById('uBirthday').value=String(u.birthday||'').split('T')[0];
-  document.getElementById('uJoiningDate').value=String(u.joining_date||'').split('T')[0];
-  document.getElementById('uPassword').value='';
-  document.getElementById('uRole').value=u.role||'user';
-  document.getElementById('uUserRole').value=u.user_role||u.role||'user';
-  document.getElementById('uExcludeReminder').checked = !!u.exclude_from_reminder;
-  document.getElementById('pwdOptional').style.display='inline';
-  document.getElementById('uBirthdayReq').style.display='none';
-  document.getElementById('uJoiningReq').style.display='none';
-  document.getElementById('userErr').style.display='none';
-  document.getElementById('userSuccess').style.display='none';
-  renderExtraAccessGrid(Array.isArray(u.extra_access) ? u.extra_access : []);
-  document.getElementById('userModal').classList.add('open');
-}
-
-async function saveUser() {
-  const err=document.getElementById('userErr'); err.style.display='none';
-  const suc=document.getElementById('userSuccess'); suc.style.display='none';
-  const id=document.getElementById('editUserId').value;
-  const name=document.getElementById('uName').value.trim();
-  const email=document.getElementById('uEmail').value.trim();
-  const notification_email=document.getElementById('uNotifEmail').value.trim();
-  const phone=document.getElementById('uPhone').value.trim();
-  const department=document.getElementById('uDepartment').value.trim();
-  const position=document.getElementById('uPosition').value.trim();
-  const birthday=document.getElementById('uBirthday').value;
-  const joining_date=document.getElementById('uJoiningDate').value;
-  const password=document.getElementById('uPassword').value;
-  const role=document.getElementById('uRole').value;
-  const user_role=document.getElementById('uUserRole').value;
-  const exclude_from_reminder = document.getElementById('uExcludeReminder').checked;
-  if (!name||!email) { err.textContent='Name and email required'; err.style.display='block'; return; }
-  // Required only for a new user. Editing an existing one must not be blocked
-  // by a date nobody recorded when the account was made.
-  if (!id && !birthday) { err.textContent='Birthday is required'; err.style.display='block'; return; }
-  if (!id && !joining_date) { err.textContent='Joining date is required'; err.style.display='block'; return; }
-  if (!id&&!password) { err.textContent='Password required for new user'; err.style.display='block'; return; }
-  const extra_access = readExtraAccessFromForm();
-  const body={name,email,notification_email,role,user_role,phone,department,birthday,joining_date,exclude_from_reminder,extra_access};
-  // Send-only on create: nothing stores it, the POST just puts it in the
-  // welcome message. On edit there is no welcome message to write.
-  if (!id) body.position=position;
-  if (password) body.password=password;
-  const r = id ? await api(`/api/users/${id}`,'PUT',body) : await api('/api/users','POST',body);
-  if (r.error) { err.textContent=r.error; err.style.display='block'; return; }
-  closeModal('userModal');
-  loadUsers();
 }
 
 function downloadUserSample() {
@@ -349,14 +151,6 @@ function downloadUserSample() {
   a.href = 'data:text/csv;charset=utf-8,'+encodeURIComponent(csv);
   a.download = 'users_sample.csv'; a.click();
   showToast('Sample CSV downloaded!');
-}
-
-async function uploadUsersCSV() {
-  const msg = await usersBulkUpload(document.getElementById('bulkUserFile').files[0]);
-  if (!msg) return;
-  const suc = document.getElementById('userSuccess');
-  suc.textContent = msg;
-  suc.style.display='block';
 }
 
 // Reads the CSV and adds its users, for this form and the React one: the
@@ -488,39 +282,6 @@ async function loadApprovals() {
     return emkReactMount('approvals', container);
   }
 
-  if (!approvals.length) {
-    container.innerHTML = `<div class="empty" style="background:#fff;border-radius:12px;border:1px solid #e2e8f0;">✅ No pending task approvals!</div>`;
-  } else {
-    const reviseCount = approvals.filter(a => a.action_type === 'revised').length;
-    const bulkBtn = (reviseCount > 0 && (ME.role === 'admin' || ME.role === 'pc' || canDo('admin_approvals')))
-      ? `<div style="margin-bottom:12px;display:flex;justify-content:flex-end">
-           <button class="btn btn-primary" onclick="approveAllRevises()">✅ Approve all ${reviseCount} revise request${reviseCount>1?'s':''}</button>
-         </div>`
-      : '';
-    container.innerHTML = bulkBtn + `
-      <div class="flat-tasks-table">
-        <table>
-          <thead><tr>
-            <th>Employee</th><th>Delegated By</th><th>Client</th><th>Task</th><th>Action Requested</th><th>Requested On</th><th>Approve / Reject</th>
-          </tr></thead>
-          <tbody>
-            ${approvals.map(a => `
-              <tr>
-                <td style="font-weight:600">${esc(a.requestedByName)}</td>
-                <td style="color:#475569">${esc(a.requestedToName||'—')}</td>
-                <td style="color:#475569">${esc(a.clientName||'—')}</td>
-                <td>${esc(a.description||'—')}</td>
-                <td><span class="status-badge ${a.action_type}">${a.action_type==='completed'?'✅ Mark Complete':'🔄 Revision'}</span>${a.action_type==='revised' && a.reviseToDate ? `<div style="font-size:11px;color:#64748b;margin-top:3px">${a.currentDue?fmtDate(a.currentDue)+' → ':''}<b style="color:#9d174d">${fmtDate(a.reviseToDate)}</b></div>` : ''}${a.note ? `<div style="font-size:12px;color:#334155;margin-top:5px;max-width:280px;white-space:pre-wrap;word-break:break-word"><span style="color:#64748b;font-weight:600">Reason:</span> ${esc(a.note)}</div>` : ''}</td>
-                <td style="color:#64748b;font-size:12px">${new Date(a.created_at).toLocaleDateString('en-IN')}</td>
-                <td>
-                  <button class="action-btn done" onclick="handleApproval(${a.id},'approved')">Approve</button>
-                  <button class="action-btn delete" style="margin-left:6px" onclick="handleApproval(${a.id},'rejected')">Reject</button>
-                </td>
-              </tr>`).join('')}
-          </tbody>
-        </table>
-      </div>`;
-  }
 }
 
 async function approveAllRevises() {
@@ -616,13 +377,6 @@ async function handleWaDelegation(id, action) {
   loadApprovalBadge();
 }
 
-async function sendBirthdayReminder() {
-  if (!await appConfirm('Send birthday reminder to the WhatsApp group?')) return;
-  const r = await api('/api/admin/send-birthday-reminder', 'POST');
-  if (r.error) { showToast(r.error, 'error'); return; }
-  showToast('✅ Reminder sent to group!');
-}
-
 // Deactivate (was Delete): shows the person's pending tasks, asks who takes them
 // over, then POST /api/users/:id/deactivate. The tasks move with "from <name>" on
 // them, the person can no longer sign in and leaves every list, their name stays
@@ -674,9 +428,6 @@ async function deactivateUser(id) {
     loadUsers();
   };
 }
-// The old name: the Users rows (and any tab still holding them) call this.
-function deleteUser(id) { return deactivateUser(id); }
-
 // Users → 🧹 Removed users' tasks (admin): pending tasks whose doer's account is
 // gone ("— deleted user —" in the lists), grouped by that doer, with a tick each;
 // Remove archives and deletes the ticked groups' tasks (Logs can bring them back).
@@ -795,8 +546,8 @@ function loadAttendancePage() {
 let MW_DATA = null;
 let MW_CHOSEN_SCORE = -10;
 let MW_LAST_COMMITTED = null; // for live-preview comparison
-// The pop-up is React (frontend/src/pages/MondayCheckin.jsx, in #mwRoot) when that root
-// carries data-react; #mondayCheckinModal is the fallback. Both commit through mwCommitSend().
+// The pop-up is React (frontend/src/pages/MondayCheckin.jsx, in #mwRoot).
+// It commits through mwCommitSend().
 let MW_REACT = null, _mwWanted = null;
 function mwSetReact(fn) { MW_REACT = fn; if (fn && _mwWanted) { const w = _mwWanted; _mwWanted = null; fn(w); } }
 
@@ -878,226 +629,10 @@ async function mwLoadAndShow() {
       if (MW_REACT) MW_REACT(view); else { _mwWanted = view; emkReactMount('mondaycheckin', mwRoot); }
       return;
     }
-    document.getElementById('mwGreeting').textContent = `${greet}, ${firstName}`;
-    document.getElementById('mwSubtitle').textContent = `Monday Check-in · 30 seconds`;
-
-    // Last week — score, rank, verdict
-    const lw = MW_DATA.lastWeek;
-    const lastCommit = lw.plan && lw.plan.user_committed_score !== null ? parseFloat(lw.plan.user_committed_score) : null;
-    const lastActual = lw.stats.overall.score;
-    MW_LAST_COMMITTED = lastCommit;
-
-    document.getElementById('mwLastRange').textContent = mwFmtDateRange(lw.start, lw.end);
-    const rank = mwRankFor(lastActual);
-    document.getElementById('mwBadgeIcon').textContent = rank.icon;
-    document.getElementById('mwBadgeTitle').textContent = rank.title;
-    const scoreEl = document.getElementById('mwGaugeText');
-    scoreEl.textContent = mwFmtScore(lastActual);
-    scoreEl.className = 'mw-last-score ' + mwScoreClass(lastActual);
-
-    const verdictEl = document.getElementById('mwLastVerdict');
-    if (lastCommit !== null && lastActual !== null) {
-      if (lastActual >= lastCommit) {
-        verdictEl.className = 'mw-last-verdict mw-hit';
-        verdictEl.innerHTML = `🎯 Target hit · committed ${mwFmtScore(lastCommit)}, scored ${mwFmtScore(lastActual)}`;
-      } else {
-        const gap = (lastCommit - lastActual).toFixed(1);
-        verdictEl.className = 'mw-last-verdict mw-miss';
-        verdictEl.innerHTML = `📉 Missed by ${gap} pts · committed ${mwFmtScore(lastCommit)}, scored ${mwFmtScore(lastActual)}`;
-      }
-    } else if (lastActual === null) {
-      verdictEl.className = 'mw-last-verdict';
-      verdictEl.textContent = 'No tasks last week — fresh slate.';
-    } else {
-      verdictEl.className = 'mw-last-verdict';
-      verdictEl.textContent = `${lw.stats.overall.completed}/${lw.stats.overall.total} tasks done · no target was set last week`;
-    }
-
-    // Pre-fill breakdown card headers/meta (tasks lazy-loaded on first toggle)
-    const del = lw.stats.delegation, chl = lw.stats.checklist;
-    const delScoreEl = document.getElementById('mwDetDelScore');
-    delScoreEl.textContent = mwFmtScore(del.score);
-    delScoreEl.className = 'mw-det-score ' + mwScoreClass(del.score);
-    document.getElementById('mwDetDelMeta').textContent = del.total
-      ? `${del.completed}/${del.total} done · ${del.pending} pending${del.overdue ? ' · ' + del.overdue + ' overdue' : ''}`
-      : 'No delegation tasks';
-    const chlScoreEl = document.getElementById('mwDetChlScore');
-    chlScoreEl.textContent = mwFmtScore(chl.score);
-    chlScoreEl.className = 'mw-det-score ' + mwScoreClass(chl.score);
-    document.getElementById('mwDetChlMeta').textContent = chl.total
-      ? `${chl.completed}/${chl.total} done · ${chl.pending} pending${chl.overdue ? ' · ' + chl.overdue + ' overdue' : ''}`
-      : 'No checklist tasks';
-
-    // FMS placeholder — score/meta filled lazily after sheet fetch
-    document.getElementById('mwDetFmsScore').textContent = '—';
-    document.getElementById('mwDetFmsScore').className = 'mw-det-score';
-    document.getElementById('mwDetFmsMeta').textContent = 'Tap to load';
-
-    // Reset details panel to collapsed and not-loaded so a fresh open re-fetches
-    const detEl = document.getElementById('mwDetails');
-    detEl.style.display = 'none';
-    detEl.dataset.loaded = '';
-    document.querySelector('.mw-last')?.classList.remove('mw-open');
-    document.getElementById('mwDetailsToggle').textContent = '▼ details';
-    document.getElementById('mwDetDelTasks').innerHTML = '';
-    document.getElementById('mwDetChlTasks').innerHTML = '';
-    document.getElementById('mwDetFmsTasks').innerHTML = '';
-
-    // This week — picker
-    const tw = MW_DATA.thisWeek;
-    document.getElementById('mwThisRange').textContent = mwFmtDateRange(tw.start, tw.end);
-
-    let defaultScore = -10;
-    if (lastActual !== null && lastActual !== undefined) {
-      defaultScore = Math.max(-100, Math.min(0, Math.round(lastActual)));
-    }
-    mwSetPick(defaultScore);
-
-    document.getElementById('mwErr').style.display = 'none';
-    document.getElementById('mondayCheckinModal').classList.add('open');
   } catch (e) {
     console.error('mwLoadAndShow:', e);
     showToast('Failed to open check-in', 'error');
   }
-}
-
-function mwRefreshPreview() {
-  const v = MW_CHOSEN_SCORE;
-  const rank = mwRankFor(v);
-  document.getElementById('mwPreviewVal').textContent   = (v > 0 ? '+' : '') + v;
-  document.getElementById('mwPreviewEmoji').textContent = rank.icon;
-  document.getElementById('mwPreviewRank').textContent  = rank.title;
-  // Warn if committing worse than last week's ACHIEVED score (regression).
-  const lastActual = MW_DATA?.lastWeek?.stats?.overall?.score;
-  const warn = document.getElementById('mwRegressWarn');
-  if (warn) {
-    if (lastActual !== null && lastActual !== undefined && v < lastActual) {
-      warn.style.display = 'block';
-      warn.innerHTML = `⚠️ Last week you <b>achieved ${mwFmtScore(lastActual)}</b> — you're committing <b>${mwFmtScore(v)}</b>, which is worse. Aim to match or beat it. (This flag will be visible to the admin.)`;
-    } else {
-      warn.style.display = 'none';
-    }
-  }
-}
-
-function mwSetPick(val) {
-  const v = Math.max(-100, Math.min(0, parseInt(val) || 0));
-  MW_CHOSEN_SCORE = v;
-  document.getElementById('mwSlider').value = v;
-  document.querySelectorAll('.mw-quick-btn').forEach(b => {
-    b.classList.toggle('active', parseInt(b.dataset.v) === v);
-  });
-  mwRefreshPreview();
-}
-function mwSliderChange(val) {
-  MW_CHOSEN_SCORE = Math.max(-100, Math.min(0, parseInt(val) || 0));
-  document.querySelectorAll('.mw-quick-btn').forEach(b => {
-    b.classList.toggle('active', parseInt(b.dataset.v) === MW_CHOSEN_SCORE);
-  });
-  mwRefreshPreview();
-}
-
-async function mwToggleDetails() {
-  const det = document.getElementById('mwDetails');
-  const wrap = document.querySelector('.mw-last');
-  const toggle = document.getElementById('mwDetailsToggle');
-  if (det.style.display === 'block') {
-    det.style.display = 'none';
-    wrap.classList.remove('mw-open');
-    toggle.textContent = '▼ details';
-    return;
-  }
-  det.style.display = 'block';
-  wrap.classList.add('mw-open');
-  toggle.textContent = '▲ hide';
-  if (det.dataset.loaded === '1') return;
-
-  const renderTaskList = (containerId, tasks, emptyMsg) => {
-    const el = document.getElementById(containerId);
-    if (!tasks || !tasks.length) {
-      el.innerHTML = `<div class="mw-det-empty">${emptyMsg}</div>`;
-      return;
-    }
-    const today = MW_DATA.todayStr;
-    el.innerHTML = tasks.map(t => {
-      const isOverdue = t.status === 'pending' && t.due_date < today;
-      const stCls = isOverdue ? 'overdue' : t.status;
-      const stLabel = isOverdue ? 'Overdue' : (t.status === 'revised' ? 'Revised' : t.status[0].toUpperCase() + t.status.slice(1));
-      const sub = `${fmtDate(t.due_date) || ''}${t.assigned_by_name ? ' · by ' + dtEscape(t.assigned_by_name) : ''}`;
-      return `<div class="mw-det-task">
-        <div class="mw-det-task-desc">${dtEscape(t.description || '—')}<small>${sub}</small></div>
-        <span class="mw-det-task-st ${stCls}">${stLabel}</span>
-      </div>`;
-    }).join('');
-  };
-
-  const renderFmsList = (tasks) => {
-    const el = document.getElementById('mwDetFmsTasks');
-    if (!tasks || !tasks.length) {
-      el.innerHTML = '<div class="mw-det-empty">No FMS rows planned this week</div>';
-      return;
-    }
-    el.innerHTML = tasks.map(t => {
-      const stCls = t.status === 'completed' ? 'completed' : 'pending';
-      const stLabel = t.status === 'completed' ? 'Done' : 'Pending';
-      const sub = `${dtEscape(t.fmsName)} · planned ${dtEscape(t.planValue)}${t.actualValue ? ' · done ' + dtEscape(t.actualValue) : ''}`;
-      return `<div class="mw-det-task">
-        <div class="mw-det-task-desc">${dtEscape(t.stepName || '—')}<small>${sub}</small></div>
-        <span class="mw-det-task-st ${stCls}">${stLabel}</span>
-      </div>`;
-    }).join('');
-  };
-
-  document.getElementById('mwDetDelTasks').innerHTML = '<div class="mw-det-empty">Loading…</div>';
-  document.getElementById('mwDetChlTasks').innerHTML = '<div class="mw-det-empty">Loading…</div>';
-  document.getElementById('mwDetFmsTasks').innerHTML = '<div class="mw-det-empty">Loading…</div>';
-  try {
-    const [delRes, chlRes, fmsRes] = await Promise.all([
-      api(`/api/my-week-tasks?type=delegation&start=${MW_DATA.lastWeek.start}&end=${MW_DATA.lastWeek.end}`),
-      api(`/api/my-week-tasks?type=checklist&start=${MW_DATA.lastWeek.start}&end=${MW_DATA.lastWeek.end}`),
-      api(`/api/my-week-fms-tasks?start=${MW_DATA.lastWeek.start}&end=${MW_DATA.lastWeek.end}`)
-    ]);
-    renderTaskList('mwDetDelTasks', delRes.tasks || [], 'No delegation tasks this week');
-    renderTaskList('mwDetChlTasks', chlRes.tasks || [], 'No checklist tasks this week');
-
-    // Compute FMS score/meta from the returned tasks (no separate stats call)
-    const fmsTasks = fmsRes.tasks || [];
-    const fmsTotal = fmsTasks.length;
-    const fmsDone  = fmsTasks.filter(t => t.status === 'completed').length;
-    const fmsScoreEl = document.getElementById('mwDetFmsScore');
-    if (fmsTotal === 0) {
-      fmsScoreEl.textContent = '—';
-      fmsScoreEl.className = 'mw-det-score';
-      document.getElementById('mwDetFmsMeta').textContent = 'No FMS steps assigned';
-    } else {
-      // FMS uses % completion (0–100), not the -100..0 scale
-      const pct = Math.round((fmsDone / fmsTotal) * 100);
-      fmsScoreEl.textContent = pct + '%';
-      fmsScoreEl.className = 'mw-det-score ' + (pct >= 80 ? 'mw-good' : pct >= 50 ? 'mw-warn' : 'mw-bad');
-      document.getElementById('mwDetFmsMeta').textContent = `${fmsDone}/${fmsTotal} done · ${fmsTotal - fmsDone} pending`;
-    }
-    renderFmsList(fmsTasks);
-
-    det.dataset.loaded = '1';
-  } catch (e) {
-    document.getElementById('mwDetDelTasks').innerHTML = '<div class="mw-det-empty">Failed to load.</div>';
-    document.getElementById('mwDetChlTasks').innerHTML = '<div class="mw-det-empty">Failed to load.</div>';
-    document.getElementById('mwDetFmsTasks').innerHTML = '<div class="mw-det-empty">Failed to load.</div>';
-  }
-}
-
-async function mwSubmit() {
-  const btn = document.getElementById('mwCommitBtn');
-  const err = document.getElementById('mwErr');
-  err.style.display = 'none';
-  btn.disabled = true;
-  btn.textContent = 'Saving…';
-  const res = await mwCommitSend(MW_CHOSEN_SCORE);
-  if (res === true) return;
-  err.textContent = res;
-  err.style.display = 'block';
-  btn.disabled = false;
-  btn.textContent = 'Commit & Start Week →';
 }
 
 // Last week's delegation, checklist and FMS tasks, for the React pop-up's "▼ details".
@@ -1121,7 +656,6 @@ async function mwCommitSend(score) {
       committedScore: MW_CHOSEN_SCORE
     });
     if (r.error) return r.error;
-    closeModal('mondayCheckinModal');
     if (MW_REACT) MW_REACT(null);
     const rank = mwRankFor(MW_CHOSEN_SCORE);
     // Confetti when user hit last week's target OR commits to top-tier this week.
@@ -1135,12 +669,3 @@ async function mwCommitSend(score) {
     return 'Network error: ' + e.message;
   }
 }
-
-async function mwSnooze() {
-  try {
-    await api('/api/my-week-plan/snooze', 'POST', {});
-    closeModal('mondayCheckinModal');
-    showToast('⏰ Reminder set for tomorrow.');
-  } catch (e) { showToast('Failed to snooze', 'error'); }
-}
-
