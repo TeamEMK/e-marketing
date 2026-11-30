@@ -741,6 +741,43 @@ const _startupMigrationsPromise = (async () => {
     INDEX idx_date (punch_date)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
 
+  // ── Biometric sync (Mantra PayTime on the office PC) ──────────
+  // The machine's punches live in the SAME table as the phone's, which is what
+  // `source = 'device'` was reserved for: the month-end report then reads one
+  // timeline per person instead of stitching two together.
+  await sa(`ALTER TABLE attendance_punches ADD COLUMN emp_code INT DEFAULT NULL AFTER user_id`);
+  await sa(`ALTER TABLE attendance_punches ADD COLUMN device_code INT DEFAULT NULL AFTER device_label`);
+  await sa(`ALTER TABLE attendance_punches ADD COLUMN synced_at TIMESTAMP NULL DEFAULT NULL AFTER created_at`);
+  // user_id becomes nullable so a punch whose EmpCode is not mapped to an app
+  // user YET is still stored. Dropping it instead would lose punches during the
+  // backfill, when the 40 mappings are not all in place — and a punch that was
+  // never recorded cannot be recovered from the office PC a month later.
+  // Checked before changing it: every read of this table filters on a real
+  // user_id (`nextDirection`, /api/attendance/today) or joins on credential_id
+  // (admin devices), and NULL matches neither, so no existing query changes.
+  await sa(`ALTER TABLE attendance_punches MODIFY user_id INT DEFAULT NULL`);
+  // The sync's whole duplicate defence: (EmpCode, In_Out_Time, Mode) is the
+  // punch's identity in PayTime. Phone and manual rows keep emp_code NULL, and
+  // MySQL allows any number of NULLs in a unique index, so they are untouched
+  // by this key — two phone punches in the same second stay legal.
+  await sa(`ALTER TABLE attendance_punches ADD UNIQUE KEY uk_device_punch (emp_code, punch_at, direction)`);
+  await sa(`ALTER TABLE attendance_punches ADD INDEX idx_emp_code (emp_code)`);
+
+  // One row per biometric EmpCode. A separate table rather than a column on
+  // `users` because the same person can pick up a second EmpCode (re-enrolled
+  // finger, replaced device), and because an unmapped code has to be visible
+  // to an admin before it has any app user at all.
+  await sa(`CREATE TABLE IF NOT EXISTS biometric_employees (
+    emp_code INT NOT NULL PRIMARY KEY,
+    emp_id VARCHAR(50) DEFAULT '',
+    emp_name VARCHAR(255) DEFAULT '',
+    user_id INT DEFAULT NULL,
+    active TINYINT(1) NOT NULL DEFAULT 1,
+    first_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    last_seen TIMESTAMP NULL DEFAULT NULL,
+    INDEX idx_user (user_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+
   // ── Column additions (safe ALTERs from previous versions) ─────
   await sa(`ALTER TABLE fms_sheets ADD COLUMN fms_name VARCHAR(255) DEFAULT '' AFTER id`);
   await sa(`ALTER TABLE fms_steps ADD COLUMN show_cols TEXT AFTER extra_col`);
@@ -12081,6 +12118,11 @@ app.get('/api/attendance/devices', requireAuth, async (req, res) => {
     res.json(rows);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
+
+// Biometric sync (Mantra PayTime on the office PC) + the EmpCode → user
+// mapping it depends on. POST /api/attendance/sync carries no user login: it
+// is authenticated by X-Sync-Key, checked inside the module.
+require('./backend/routes/attendance-sync')(app, { db, requireAuth, requireAdmin });
 
 app.get('/api/holidays', requireAuth, async (req, res) => {
   try {

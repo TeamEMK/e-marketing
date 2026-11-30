@@ -62,6 +62,8 @@ export default function Attendance() {
   const [busy, setBusy] = useState('');     // 'punch' | 'register' | ''
   const [err, setErr] = useState('');
   const [all, setAll] = useState(null);     // admin: every registered phone
+  const [bio, setBio] = useState(null);     // admin: biometric EmpCode → user
+  const [staff, setStaff] = useState([]);   // admin: the mapping dropdown (null = failed to load)
   const secure = webauthnReady();
   const isAdmin = (me() || {}).role === 'admin';
 
@@ -77,9 +79,31 @@ export default function Attendance() {
     setToday(t);
     setDevices(Array.isArray(d) ? d : []);
     if ((me() || {}).role === 'admin') {
-      const a = await api('/api/attendance/admin/devices');
+      const [a, b, u] = await Promise.all([
+        api('/api/attendance/admin/devices'),
+        api('/api/attendance/biometric-employees'),
+        api('/api/users')
+      ]);
       setAll(Array.isArray(a) ? a : []);
+      setBio(Array.isArray(b) ? b : []);
+      // A failed /api/users leaves the dropdown with nothing to pick, which
+      // looks identical to "everyone is already mapped" — so it is reported
+      // rather than swallowed. Hit for real in testing on a fresh database.
+      setStaff(Array.isArray(u) ? u : null);
     }
+  };
+
+  // Mapping an EmpCode also claims the punches it has already pushed, which is
+  // why the count comes back from the server and is worth showing: during the
+  // backfill one mapping can adopt a few thousand rows at once.
+  const mapEmp = async (empCode, userId) => {
+    const r = await api(`/api/attendance/biometric-employees/${empCode}`, 'PUT',
+      { user_id: userId === '' ? null : Number(userId) });
+    if (r.error) { setErr(r.error); return; }
+    toast(userId === ''
+      ? `Mapping cleared for ${empCode}`
+      : `Mapped${r.claimed ? ` — ${r.claimed} earlier punches claimed` : ''}`, 'success');
+    await load();
   };
   useEffect(() => { load(); }, []);
 
@@ -230,7 +254,191 @@ export default function Attendance() {
         </button>
       </div>
 
+      {isAdmin ? <DayAttendance /> : null}
       {isAdmin && all ? <AdminDevices rows={all} onDecide={decide} /> : null}
+      {isAdmin && bio ? <BiometricMapping rows={bio} staff={staff} onMap={mapEmp} /> : null}
+    </div>
+  );
+}
+
+// Admin only. One day's attendance for everybody who punched, from the
+// machine and from phones alike.
+//
+// It shows FACTS ONLY — first in, last out, every punch — and deliberately
+// says nothing about late / half day / absent. Those mean nothing without
+// leave, holidays and week-offs, which is the month-end report's job; a
+// half-built verdict here would be believed and wrong. For the same reason it
+// lists who DID punch rather than who did not.
+function DayAttendance() {
+  const istToday = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+  const [date, setDate] = useState(istToday());
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState('');
+  const [open, setOpen] = useState({});   // which rows show every punch
+
+  const load = async (d) => {
+    setErr(''); setData(null);
+    const r = await api(`/api/attendance/admin/day?date=${encodeURIComponent(d)}`);
+    if (r && r.error) { setErr(r.error); return; }
+    setData(r);
+  };
+  useEffect(() => { load(date); }, [date]);
+
+  return (
+    <div ref={css(CARD)}>
+      <div ref={css('display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:4px')}>
+        <div ref={css('font-weight:700')}>Attendance for the day (admin)</div>
+        <span ref={css('margin-left:auto;display:flex;align-items:center;gap:8px')}>
+          <input
+            type="date"
+            className="form-control"
+            ref={css('padding:6px 10px;font-size:14px')}
+            value={date}
+            onChange={e => setDate(e.target.value)} />
+          <button className="btn btn-sm btn-secondary" onClick={() => load(date)}>Refresh</button>
+        </span>
+      </div>
+      <div ref={css(MUTED + 'margin-bottom:12px')}>
+        Everyone who punched on this date, from the attendance machine and from phones. Times are IST.
+      </div>
+
+      {err ? <div ref={css('color:#b91c1c;font-size:13px')}>{err}</div> : null}
+      {!data && !err ? <div ref={css(MUTED)}>Loading…</div> : null}
+
+      {data ? (
+        !data.people.length ? (
+          <div ref={css(MUTED)}>No punches on this date.</div>
+        ) : (
+          <>
+            <div ref={css(MUTED + 'margin-bottom:10px')}>
+              {data.people_count} {data.people_count === 1 ? 'person' : 'people'} · {data.total_punches} punches
+              {data.unmapped_count ? ` · ${data.unmapped_count} not mapped to a person yet` : ''}
+            </div>
+
+            {data.people.map(p => (
+              <div key={p.key} ref={css('padding:10px 0;border-bottom:1px solid #f1f5f9;font-size:14px'
+                + (p.mapped ? '' : ';background:#fffdf5'))}>
+                <div ref={css('display:flex;align-items:center;gap:10px;flex-wrap:wrap')}>
+                  <span ref={css('font-weight:600;min-width:150px')}>{p.name}</span>
+                  {p.department ? <span ref={css(MUTED)}>{p.department}</span> : null}
+                  {!p.mapped ? (
+                    <span ref={css('background:#fffbeb;color:#92400e;border-radius:999px;padding:2px 10px;font-size:12px')}>
+                      Not mapped
+                    </span>
+                  ) : null}
+                  <span ref={css('margin-left:auto;display:flex;gap:14px;align-items:center')}>
+                    <span>
+                      <span ref={css(MUTED)}>In </span>
+                      <b ref={css(p.first_in ? 'color:#15803d' : 'color:#94a3b8')}>{p.first_in || '—'}</b>
+                    </span>
+                    <span>
+                      <span ref={css(MUTED)}>Out </span>
+                      <b ref={css(p.last_out ? 'color:#c2410c' : 'color:#94a3b8')}>{p.last_out || '—'}</b>
+                    </span>
+                    <button
+                      className="btn btn-sm btn-secondary"
+                      onClick={() => setOpen(o => ({ ...o, [p.key]: !o[p.key] }))}>
+                      {open[p.key] ? 'Hide' : `${p.punches.length} ${p.punches.length === 1 ? 'punch' : 'punches'}`}
+                    </button>
+                  </span>
+                </div>
+
+                {open[p.key] ? (
+                  <div ref={css('margin-top:8px;display:flex;gap:8px;flex-wrap:wrap')}>
+                    {p.punches.map((x, i) => (
+                      <span key={i} ref={css('border:1px solid #e2e8f0;border-radius:999px;padding:3px 10px;font-size:12px;'
+                        + (x.direction === 'in' ? 'color:#15803d' : 'color:#c2410c'))}>
+                        {x.direction === 'in' ? 'In' : 'Out'} {x.time}
+                        <span ref={css(MUTED + 'margin-left:6px')}>{x.source === 'device' ? 'machine' : x.source}</span>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </>
+        )
+      ) : null}
+    </div>
+  );
+}
+
+// Admin only. The biometric machine sends an EmpCode, not an app user, so
+// until someone says which user a code belongs to its punches sit in the table
+// with no owner. Unmapped codes are listed first and marked, because that is
+// the only thing on this card anyone has to act on — and an unmapped code is
+// invisible everywhere else until the month-end report comes up short a person.
+function BiometricMapping({ rows, staff, onMap }) {
+  const unmapped = rows.filter(r => r.user_id == null);
+  // staff === null means the staff list itself could not be loaded. Without it
+  // the dropdown has nothing to offer, and an empty dropdown reads as "nobody
+  // left to map" — the opposite of the truth — so say so instead.
+  const staffBroken = staff === null;
+  const people = staffBroken ? [] : staff;
+
+  return (
+    <div ref={css(CARD)}>
+      <div ref={css('font-weight:700;margin-bottom:4px')}>Biometric employees (admin)</div>
+      <div ref={css(MUTED + 'margin-bottom:12px')}>
+        The attendance machine identifies people by its own employee code. Point each code at the right
+        person here; their earlier punches are claimed at the same time.
+      </div>
+
+      {!rows.length ? (
+        <div ref={css(MUTED)}>No biometric punches have arrived yet.</div>
+      ) : (
+        <>
+          {staffBroken ? (
+            <div ref={css('background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:13px')}>
+              The staff list could not be loaded, so there is nobody to choose from. Reload the page; if it
+              keeps happening the mapping cannot be changed from here.
+            </div>
+          ) : null}
+
+          {unmapped.length ? (
+            <div ref={css('background:#fffbeb;color:#92400e;border:1px solid #fde68a;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:13px')}>
+              {unmapped.length === 1
+                ? '1 code is not mapped to anyone yet. Its punches are stored but belong to nobody.'
+                : `${unmapped.length} codes are not mapped to anyone yet. Their punches are stored but belong to nobody.`}
+            </div>
+          ) : null}
+
+          {rows.map(b => (
+            <div key={b.emp_code}
+                 ref={css('display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid #f1f5f9;font-size:14px'
+                   + (b.user_id == null ? ';background:#fffdf5' : ''))}>
+              <span ref={css('font-weight:600;min-width:52px')}>#{b.emp_code}</span>
+              <span ref={css('min-width:140px')}>{b.emp_name || <span ref={css(MUTED)}>no name sent</span>}</span>
+              {b.user_id == null ? (
+                <span ref={css('background:#fffbeb;color:#92400e;border-radius:999px;padding:2px 10px;font-size:12px')}>Not mapped</span>
+              ) : null}
+              <span ref={css(MUTED)}>{b.punches} punches</span>
+              {b.last_seen ? <span ref={css(MUTED)}>last {b.last_seen}</span> : null}
+              <span ref={css('margin-left:auto')}>
+                <select
+                  className="form-control"
+                  ref={css('min-width:200px;padding:6px 10px;font-size:14px')}
+                  disabled={staffBroken}
+                  value={b.user_id == null ? '' : String(b.user_id)}
+                  onChange={e => onMap(b.emp_code, e.target.value)}>
+                  <option value="">— not mapped —</option>
+                  {/* The mapped user is listed even if the staff list no longer
+                      carries them (deactivated, say), so the select shows who
+                      it points at instead of falling back to "not mapped". */}
+                  {b.user_id != null && !people.some(u => u.id === b.user_id) ? (
+                    <option value={String(b.user_id)}>{b.user_name || `User #${b.user_id}`}</option>
+                  ) : null}
+                  {people.map(u => (
+                    <option key={u.id} value={String(u.id)}>
+                      {u.name}{u.department ? ` · ${u.department}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            </div>
+          ))}
+        </>
+      )}
     </div>
   );
 }
