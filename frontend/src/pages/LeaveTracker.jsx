@@ -16,8 +16,23 @@ const DATE_STYLE = "padding:6px 10px;border:1.5px solid #e2e8f0;border-radius:8p
 
 const canFilterTeam = u => !!u && (u.role === 'admin' || u.role === 'hod' || u.role === 'pc' || u.canViewAllLeaves || canDo('admin_leaves'));
 
-function Item({ r, user }) {
+// Every month a row has days in, newest first. An entry applied across a month
+// boundary belongs to both, so it is listed under each of them.
+function monthsOf(r) {
+  const ds = Array.isArray(r.dates) && r.dates.length ? r.dates : [{ date: r.from_date }];
+  const yms = [...new Set(ds.map(d => String(d && d.date || '').slice(0, 7)).filter(Boolean))];
+  return yms.length ? yms : [String(r.from_date || '').slice(0, 7)];
+}
+
+// `ym` is the month group this copy sits in: the dates shown are narrowed to it,
+// so the day counts under November and December add up to the whole entry
+// instead of repeating it twice. Everything the buttons decide still reads the
+// entry's full set of dates.
+function Item({ r, user, ym }) {
   const dates = Array.isArray(r.dates) && r.dates.length ? r.dates : [{ date: r.from_date }];
+  const inMonth = ym ? dates.filter(d => String(d && d.date || '').slice(0, 7) === ym) : [];
+  const shownDates = inMonth.length ? inMonth : dates;
+  const partOnly = shownDates.length !== dates.length;
   // An admin's own approved leave is not deleted outright: its days come back through Remove days, for approval.
   const canDelete = (r.user_id === user.id && r.status === 'pending') || (canDo('admin_leaves') && !(r.user_id === user.id && r.status === 'approved'));
   const canRemoveDays = (dates.length > 1 || (r.user_id === user.id && r.status === 'approved' && canDo('admin_leaves'))) && r.status !== 'rejected' && !r.pending_removal && (r.user_id === user.id || canDo('admin_leaves'));
@@ -47,11 +62,12 @@ function Item({ r, user }) {
       </div>
       <div className="lv-item-actions">
         <div className="lv-item-date">
-          {dates.map((d, i) => (
+          {shownDates.map((d, i) => (
             <span key={i}>{i ? ' · ' : ''}{fmtDate(d.date)}{r.leave_type === 'extra_working' && d.hours ? <span className="lv-hours-pill">{d.hours}h</span> : null}</span>
           ))}
-          {dates.length > 1 ? <span ref={css('color:#94a3b8;font-weight:500')}> · {dates.length} days</span> : null}
+          {shownDates.length > 1 ? <span ref={css('color:#94a3b8;font-weight:500')}> · {shownDates.length} days</span> : null}
         </div>
+        {partOnly ? <div ref={css('font-size:11px;color:#94a3b8;font-weight:500;margin-top:2px')}>{`part of a ${dates.length}-day entry`}</div> : null}
         {pendingRemoval ? <div ref={css('font-size:11px;color:#d97706;font-weight:600;margin-top:4px')}>✂ Removal of {pendingRemoval.map(fmtDate).join(', ')} awaiting approval</div> : null}
         {canDelete || canRemoveDays || canMove ? (
           <div className="lv-item-btns">
@@ -136,10 +152,11 @@ export default function LeaveTracker() {
     for (const r of shown) {
       const key = r.user_id + '|' + r.user_name;
       if (!g.has(key)) g.set(key, { key, name: r.user_name, dept: r.user_department, months: new Map() });
-      const ym = String(r.from_date || (Array.isArray(r.dates) && r.dates[0] && r.dates[0].date) || '').slice(0, 7);
       const months = g.get(key).months;
-      if (!months.has(ym)) months.set(ym, []);
-      months.get(ym).push(r);
+      for (const ym of monthsOf(r)) {
+        if (!months.has(ym)) months.set(ym, []);
+        months.get(ym).push(r);
+      }
     }
     return [...g.values()];
   }, [shown]);
@@ -155,7 +172,9 @@ export default function LeaveTracker() {
   else if (!shown.length) body = <div className="empty">No leaves match the filters.</div>;
   else body = groups.map(g => {
     const nameOpen = openNames.has(g.key);
-    const total = [...g.months.values()].reduce((s, a) => s + a.length, 0);
+    // Distinct entries: one that spans two months sits in both lists but is
+    // still a single application, so the name header must not count it twice.
+    const total = new Set([...g.months.values()].flat().map(r => r.id)).size;
     return (
       <div className="lv-user-group" key={g.key}>
         <div className="lv-user-head" onClick={() => toggle(openNames, setOpenNames, g.key)} ref={css('cursor:pointer;user-select:none')}>
@@ -175,7 +194,7 @@ export default function LeaveTracker() {
                   {monthLabel(ym)}
                   <span ref={css('margin-left:auto;color:#94a3b8;font-weight:500;font-size:11px')}>{items.length} {items.length === 1 ? 'entry' : 'entries'}</span>
                 </div>
-                <div ref={css(`display:${mOpen ? 'block' : 'none'}`)}>{items.map(r => <Item key={r.id} r={r} user={user} />)}</div>
+                <div ref={css(`display:${mOpen ? 'block' : 'none'}`)}>{items.map(r => <Item key={r.id} r={r} user={user} ym={ym} />)}</div>
               </div>
             );
           })}
