@@ -252,7 +252,10 @@ function lvClientCanonicalOf(text){ return lvClientCanonical(text); }
 function lvHasClients(){ return LEAVE_CLIENTS.length > 0; }
 function ewAttachList(form){ return EW_ATTACH[form]; }
 
-function openLeaveForm(){
+async function openLeaveForm(){
+  // Nobody files a leave, WFH or extra working before signing the policy. The
+  // server refuses it too; this only saves them filling a form first.
+  if (await lpBlockIfUnsigned()) return;
   const root = document.getElementById('leaveFormRoot');
   if (root && root.dataset.react) {
     if (LV_FORM_REACT) return LV_FORM_REACT();

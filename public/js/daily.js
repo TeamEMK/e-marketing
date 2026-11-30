@@ -822,6 +822,11 @@ async function dtSubmitExtraSend(date, read, setText){
   const entries = read.map(r => ({
     client: r.client, client_id: r.clientId, department: r.dept, description: r.desc, minutes: r.time
   }));
+  // Checked before the upload: an unsigned person would otherwise push their
+  // files to Drive and only then be turned away by the server.
+  // Both callers restore the button label in their own finally, so returning
+  // false is enough -- setting it here would only be overwritten.
+  if (await lpBlockIfUnsigned()) return false;
   setText('Submitting...');
   try {
     let attachments;

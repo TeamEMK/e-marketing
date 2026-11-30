@@ -10648,8 +10648,21 @@ async function ewCheckAttachments(ids, userId) {
   return out;
 }
 
+// Set by the routes/leave-policy.js registration further down the file.
+let leavePolicy = null;
+
+// The Leave & WFH Policy gate. Everything that files a leave row goes through
+// POST /api/leaves — the Leave Tracker form and the Daily Task page's extra
+// working both — so refusing here covers all four types with one check, and
+// covers anyone calling the endpoint directly as well.
+const POLICY_UNSIGNED_MESSAGE =
+  'You have not signed the Leave & WFH Policy yet. Open the Leave Tracker page, read the policy and sign it — then you can apply for leave, work from home or extra working.';
+
 app.post('/api/leaves', requireAuth, async (req, res) => {
   try {
+    if (leavePolicy && !(await leavePolicy.hasSignedPolicy(req.session.userId))) {
+      return res.status(403).json({ error: POLICY_UNSIGNED_MESSAGE, policyUnsigned: true });
+    }
     const { leave_type, dates, reason } = req.body;
     const allowedTypes = ['full_day','half_day','work_from_home','extra_working'];
     if (!allowedTypes.includes(leave_type)) return res.status(400).json({ error: 'Invalid leave type' });
@@ -12037,7 +12050,10 @@ require('./backend/routes/emk-credentials')(app, {
 });
 
 // Leave & WFH Policy — everyone signs it once (routes/leave-policy.js).
-require('./backend/routes/leave-policy')(app, { db, requireAuth, requireAdmin });
+// hasSignedPolicy is kept because POST /api/leaves, defined higher up, refuses
+// anyone who has not signed. That handler only runs after this line has, so the
+// assignment is always in place by the time it is read.
+leavePolicy = require('./backend/routes/leave-policy')(app, { db, requireAuth, requireAdmin });
 
 // Compose Email — admins send email from the app, every send logged (routes/compose-mail.js).
 require('./backend/routes/compose-mail')(app, {

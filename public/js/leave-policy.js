@@ -42,6 +42,32 @@ async function lpLoad(){
   if (!r.signed && !ME.impersonatedBy && Date.now() - _lpPromptedAt > 30000) lpOpenSign();
 }
 
+// Has this person signed? The server refuses an unsigned request on its own
+// (POST /api/leaves), so this is only here to say so BEFORE a form is opened or
+// an Extra Working attachment is uploaded to Drive for nothing. The Daily Task
+// page never calls lpLoad, so the state is fetched once if it is not known yet.
+// Unknown counts as signed: the server is the gate, and a failed fetch must not
+// lock out someone who has signed.
+async function lpEnsureSigned(){
+  if (!LP_STATE) {
+    const r = await api('/api/leave-policy/me').catch(() => null);
+    if (!r || r.error) return true;
+    LP_STATE = r;
+  }
+  return !!LP_STATE.signed;
+}
+
+// Shown wherever a leave, WFH or extra-working form is blocked for an unsigned
+// person. Offers the signing pop-up straight away rather than only naming it.
+async function lpBlockIfUnsigned(){
+  if (await lpEnsureSigned()) return false;
+  const sign = await appConfirm(
+    'You have not signed the Leave & WFH Policy yet. Read it and sign it, then you can apply for leave, work from home or extra working.',
+    'Sign the Leave & WFH Policy first');
+  if (sign) lpOpenSign();
+  return true;
+}
+
 // The notice and the admin list are drawn by React (frontend/src/components/
 // LeavePolicyBoxes.jsx, inside the Leave Tracker) once it registers; this hands
 // over what to show. Before that, or without React, the markup below is written.
