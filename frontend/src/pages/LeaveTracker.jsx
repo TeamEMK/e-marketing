@@ -32,7 +32,6 @@ function Item({ r, user, ym }) {
   const dates = Array.isArray(r.dates) && r.dates.length ? r.dates : [{ date: r.from_date }];
   const inMonth = ym ? dates.filter(d => String(d && d.date || '').slice(0, 7) === ym) : [];
   const shownDates = inMonth.length ? inMonth : dates;
-  const partOnly = shownDates.length !== dates.length;
   // An admin's own approved leave is not deleted outright: its days come back through Remove days, for approval.
   const canDelete = (r.user_id === user.id && r.status === 'pending') || (canDo('admin_leaves') && !(r.user_id === user.id && r.status === 'approved'));
   const canRemoveDays = (dates.length > 1 || (r.user_id === user.id && r.status === 'approved' && canDo('admin_leaves'))) && r.status !== 'rejected' && !r.pending_removal && (r.user_id === user.id || canDo('admin_leaves'));
@@ -67,7 +66,6 @@ function Item({ r, user, ym }) {
           ))}
           {shownDates.length > 1 ? <span ref={css('color:#94a3b8;font-weight:500')}> · {shownDates.length} days</span> : null}
         </div>
-        {partOnly ? <div ref={css('font-size:11px;color:#94a3b8;font-weight:500;margin-top:2px')}>{`part of a ${dates.length}-day entry`}</div> : null}
         {pendingRemoval ? <div ref={css('font-size:11px;color:#d97706;font-weight:600;margin-top:4px')}>✂ Removal of {pendingRemoval.map(fmtDate).join(', ')} awaiting approval</div> : null}
         {canDelete || canRemoveDays || canMove ? (
           <div className="lv-item-btns">
@@ -148,18 +146,30 @@ export default function LeaveTracker() {
 
   // Name → Month → entries, both levels closed until clicked.
   const groups = useMemo(() => {
+    // The months the team filter allows, when it is on.
+    const loYm = teamFilters && dateFrom ? dateFrom.slice(0, 7) : '';
+    const hiYm = teamFilters && dateTo ? dateTo.slice(0, 7) : '';
     const g = new Map();
     for (const r of shown) {
       const key = r.user_id + '|' + r.user_name;
       if (!g.has(key)) g.set(key, { key, name: r.user_name, dept: r.user_department, months: new Map() });
       const months = g.get(key).months;
       for (const ym of monthsOf(r)) {
+        // A row is kept when it OVERLAPS the filter range, so an entry running
+        // 30 Nov - 3 Dec survives a November filter. Its December half must not
+        // open a December group, though: the filter says November.
+        if (loYm && ym < loYm) continue;
+        if (hiYm && ym > hiYm) continue;
         if (!months.has(ym)) months.set(ym, []);
         months.get(ym).push(r);
       }
     }
-    return [...g.values()];
-  }, [shown]);
+    // A row can clear the row-level filter on its from/to dates and still have
+    // every one of its months cut above (days all in December, from_date in
+    // November). That leaves a person with nothing to show, so drop them rather
+    // than draw an empty name header.
+    return [...g.values()].filter(x => x.months.size);
+  }, [shown, teamFilters, dateFrom, dateTo]);
 
   const toggle = (set, setter, k) => { const n = new Set(set); n.has(k) ? n.delete(k) : n.add(k); setter(n); };
   const clearFilters = () => { setUserVal('all'); setDateFrom(''); setDateTo(''); };
