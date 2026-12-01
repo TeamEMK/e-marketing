@@ -917,6 +917,9 @@ function ccPaintBankHead() {
   const view = bank && _ccData[bank] ? {
     cards: Object.keys(_ccData[bank]), active: _ccActiveCard, color: CC_BANK_COLORS[bank] || '#64748b',
     filter: { ..._ccFilter }, label: ccFilterLabel(), sub: ccFilterSubLabel(),
+    // Shows the ⇄ on the cards that are not selected — only an admin, and only
+    // when there is another card to fold the selected one's twin into.
+    canMerge: ccCanAdmin() && Object.keys(_ccData[bank]).length > 1,
   } : {};
   if (CC_BANK_HEAD_REACT) return CC_BANK_HEAD_REACT(view);
   emkReactMount('ccbankhead', document.getElementById('ccBankHead'));
@@ -1312,6 +1315,29 @@ function ccSearchTxns(si) {
   ccRefreshSummaryIfOpen(si);
 }
 
+// Fold `fromCard` into the card that is currently selected. The server decides
+// whether it is allowed — it refuses when both carry a statement for the same
+// month, because then they are not one card.
+async function ccMergeCard(fromCard) {
+  if (!ccCanAdmin()) return;
+  const bank = _ccActiveBank, intoCard = _ccActiveCard;
+  if (!bank || !intoCard || fromCard === intoCard) return;
+  const n = (_ccData[bank]?.[fromCard] || []).length;
+  const ok = await appConfirm(
+    `Move ${n} statement${n === 1 ? '' : 's'} from ${fromCard} into ${intoCard}?\n\n`
+    + `${fromCard} will stop being listed as a separate card. Do this only when both numbers are the same card.`,
+    'Merge into the selected card?');
+  if (!ok) return;
+  const r = await api('/api/credit-cards/merge-cards', 'POST', { bankName: bank, fromCard, intoCard });
+  if (!r || r.error) return showToast((r && r.error) || 'Merge failed', 'error');
+  try {
+    const fresh = await api('/api/credit-cards/data');
+    if (fresh && !fresh.error) { _ccData = fresh; ccSyncPreviewUrls(); }
+  } catch (e) {}
+  ccRenderDetail();
+  showToast(`Merged into ${intoCard} — ${r.moved} statement${r.moved === 1 ? '' : 's'} moved`);
+}
+
 async function ccDeleteStatement(bank, cardNum, stmtIdx) {
   if (!ccCanAdmin()) return;
   if (!_ccData[bank]?.[cardNum]) return;
@@ -1614,12 +1640,23 @@ function ccRenderDetail() {
   // Auto-select first card if none active or active card not in this bank
   if (!_ccActiveCard || !bankData[_ccActiveCard]) _ccActiveCard = cards[0];
 
-  // Card number tabs
-  const cardTabs = cards.map(cn => `
-    <button onclick="ccSelectCard(${jsArg(cn)})"
-      style="padding:7px 16px;border-radius:20px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid ${cn===_ccActiveCard?color:'#e2e8f0'};background:${cn===_ccActiveCard?color:'#fff'};color:${cn===_ccActiveCard?'#fff':'#374151'};transition:all .15s;white-space:nowrap">
+  // Card number tabs. The same card can be listed twice — the mask changes
+  // between uploads, or a statement's number was read wrong — so an admin gets
+  // a ⇄ on every card that is NOT selected: it folds that one into the selected
+  // card. The selected card is the one that stays, which is why it has no ⇄.
+  const canMerge = ccCanAdmin() && cards.length > 1;
+  const cardTabs = cards.map(cn => {
+    const active = cn === _ccActiveCard;
+    const tab = `<button onclick="ccSelectCard(${jsArg(cn)})"
+      style="padding:7px 16px;border-radius:20px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid ${active?color:'#e2e8f0'};background:${active?color:'#fff'};color:${active?'#fff':'#374151'};transition:all .15s;white-space:nowrap">
       💳 ${dtEscape(cn)}
-    </button>`).join('');
+    </button>`;
+    if (active || !canMerge) return tab;
+    const merge = `<button onclick="ccMergeCard(${jsArg(cn)})"
+      title="Same card as the selected one? Move its statements across and drop this number."
+      style="padding:6px 8px;border-radius:14px;font-size:12px;line-height:1;cursor:pointer;border:1.5px solid #e2e8f0;background:#fff;color:#64748b">⇄</button>`;
+    return `<span style="display:inline-flex;align-items:center;gap:3px">${tab}${merge}</span>`;
+  }).join('');
 
   panel.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:16px;flex-wrap:wrap">

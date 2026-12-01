@@ -137,7 +137,7 @@ export default function CcBankHead() {
   const fMin = view?.filter?.amtMin || '', fMax = view?.filter?.amtMax || '';
   useEffect(() => { setAmt({ min: fMin, max: fMax }); }, [fMin, fMax, view]);
   if (!view || !view.cards) return null;
-  const { cards, active, color, filter, label, sub } = view;
+  const { cards, active, color, filter, label, sub, canMerge } = view;
   const focus = { onFocus: e => { e.currentTarget.style.borderColor = '#4f46e5'; }, onBlur: e => { e.currentTarget.style.borderColor = '#e2e8f0'; } };
   const amtInput = (key, id, ph) => (
     <input id={id} type="number" placeholder={ph} value={amt[key]} onChange={e => setAmt(a => ({ ...a, [key]: e.target.value }))}
@@ -150,11 +150,23 @@ export default function CcBankHead() {
       <div ref={css('display:flex;align-items:center;gap:8px;flex-wrap:wrap')}>
         {cards.map(cn => {
           const on = cn === active;
-          return (
+          const tab = (
             <button key={cn} onClick={() => legacy('ccSelectCard', cn)}
               ref={css(`padding:7px 16px;border-radius:20px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid ${on ? color : '#e2e8f0'};background:${on ? color : '#fff'};color:${on ? '#fff' : '#374151'};transition:all .15s;white-space:nowrap`)}>
               {`💳 ${cn}`}
             </button>
+          );
+          // The same card is sometimes listed twice: the mask changes between
+          // uploads, or a statement's number was read wrong. ⇄ folds this card
+          // into the selected one, which is why the selected one has none.
+          if (on || !canMerge) return tab;
+          return (
+            <span key={cn} ref={css('display:inline-flex;align-items:center;gap:3px')}>
+              {tab}
+              <button onClick={() => legacy('ccMergeCard', cn)}
+                title="Same card as the selected one? Move its statements across and drop this number."
+                ref={css('padding:6px 8px;border-radius:14px;font-size:12px;line-height:1;cursor:pointer;border:1.5px solid #e2e8f0;background:#fff;color:#64748b;font-family:inherit')}>⇄</button>
+            </span>
           );
         })}
       </div>

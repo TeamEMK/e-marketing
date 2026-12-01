@@ -931,6 +931,59 @@ app.delete('/api/credit-cards/statement/:id', requireAuth, async (req, res) => {
   } catch(err) { res.status(500).json({ error:err.message }); }
 });
 
+// POST /api/credit-cards/merge-cards — fold one card's statements into another.
+//
+// The same card reaches us under different numbers: the mask changes between
+// uploads (...0073 vs ...73), and a statement whose number was read wrong lands
+// on a card of its own. matchExistingCard catches the mask case on the way in,
+// but only from the day it was added, and it cannot catch a number read wrong —
+// those digits really are different. Nothing in the app could join them again,
+// so a card split in two stayed split.
+//
+// Which two are the same card is a question only a person can answer, from the
+// statements, so this moves what it is told to and refuses anything doubtful.
+app.post('/api/credit-cards/merge-cards', requireAuth, async (req, res) => {
+  try {
+    if (!(await canAdminCreditCards(req.session))) return res.status(403).json({ error: 'Access denied' });
+    const bankName = String(req.body.bankName || '').trim();
+    const fromCard = String(req.body.fromCard || '').trim();
+    const intoCard = String(req.body.intoCard || '').trim();
+    if (!bankName || !fromCard || !intoCard) return res.status(400).json({ error: 'Bank and both card numbers are required.' });
+    if (fromCard === intoCard) return res.status(400).json({ error: 'Pick two different cards.' });
+
+    const [[from]] = await db.query('SELECT * FROM cc_cards WHERE bank_name=? AND card_number=?', [bankName, fromCard]);
+    const [[into]] = await db.query('SELECT * FROM cc_cards WHERE bank_name=? AND card_number=?', [bankName, intoCard]);
+    if (!from || !into) return res.status(404).json({ error: 'One of those cards is no longer there. Reload the page and try again.' });
+
+    // Two statements for the same month cannot both be this card's: either they
+    // are two different cards, or one is a duplicate to delete first. Refusing
+    // is the only safe answer -- cc_statements is UNIQUE (card_id, statement_date),
+    // so moving them would fail anyway, and naming the dates says what to look at.
+    const [clash] = await db.query(
+      `SELECT DATE_FORMAT(a.statement_date,'%Y-%m-%d') AS d
+         FROM cc_statements a JOIN cc_statements b
+           ON a.statement_date <=> b.statement_date
+        WHERE a.card_id=? AND b.card_id=? ORDER BY a.statement_date`, [from.id, into.id]);
+    if (clash.length) {
+      return res.status(409).json({
+        error: `Both cards have a statement dated ${clash.map(r => r.d).join(', ')}. `
+             + 'That means they are not the same card, or one statement is a duplicate — delete it first, then merge.',
+        clashes: clash.map(r => r.d),
+      });
+    }
+
+    const [moved] = await db.query('UPDATE cc_statements SET card_id=? WHERE card_id=?', [into.id, from.id]);
+    // The emptied card row is archived the same way the delete path archives an
+    // orphan, so the number it used to carry is still recoverable.
+    await archiveDeleted('cc_cards', [from], req, {
+      summary: r => `CC card: ${r.bank_name || ''} ${r.card_number || ''}`,
+      reason: `Merged into ${bankName} ${intoCard} — ${moved.affectedRows} statement(s) moved`,
+    });
+    await db.query('DELETE FROM cc_cards WHERE id=?', [from.id]);
+    res.json({ success: true, moved: moved.affectedRows, intoCard });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // DELETE /api/credit-cards/transaction/:id
 app.delete('/api/credit-cards/transaction/:id', requireAuth, async (req, res) => {
   try {
