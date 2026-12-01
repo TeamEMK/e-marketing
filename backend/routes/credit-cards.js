@@ -12,6 +12,7 @@ module.exports = function registerCreditCardRoutes(app, deps) {
     db,
     requireAuth,
     archiveDeleted,
+    restoreDeletedRecord,
     canViewCreditCards,
     canEditCreditCards,
     canAdminCreditCards,
@@ -825,9 +826,23 @@ app.get('/api/credit-cards/data', requireAuth, async (req, res) => {
   try {
     if (!(await canViewCreditCards(req.session))) return res.status(403).json({ error:'Access denied' });
     const [cards] = await db.query('SELECT * FROM cc_cards ORDER BY bank_name,card_number');
-    const [stmts] = await db.query('SELECT * FROM cc_statements ORDER BY statement_date DESC');
+    // ⚠️ The dates are formatted in SQL, not with toISOString().
+    //
+    // mysql2 hands a DATE back as a JS Date at LOCAL midnight (this pool sets
+    // no timezone), so toISOString() moves it to UTC -- 18:30 the previous day
+    // in IST -- and taking the first ten characters then yields the day BEFORE.
+    // Every statement date, due date and transaction date on this page was a
+    // day early; a statement stored as 2026-11-11 due 2026-12-02 was served as
+    // 2026-11-10 due 2026-12-01. Found 2026-12-01 when the Recently deleted
+    // pop-up, which reads its dates from the archive, disagreed with the page.
+    const [stmts] = await db.query(
+      `SELECT *, DATE_FORMAT(statement_date,'%Y-%m-%d') AS statement_date_s,
+                 DATE_FORMAT(payment_due_date,'%Y-%m-%d') AS payment_due_date_s
+         FROM cc_statements ORDER BY statement_date DESC`);
     // id breaks ties so same-day rows keep the statement's printed order
-    const [txns]  = await db.query('SELECT * FROM cc_transactions ORDER BY txn_date, id');
+    const [txns]  = await db.query(
+      `SELECT *, DATE_FORMAT(txn_date,'%Y-%m-%d') AS txn_date_s
+         FROM cc_transactions ORDER BY txn_date, id`);
     const result = {};
     for (const card of cards) {
       if (!result[card.bank_name]) result[card.bank_name] = {};
@@ -835,8 +850,8 @@ app.get('/api/credit-cards/data', requireAuth, async (req, res) => {
       if (!cardStmts.length) continue; // skip cards with no statements
       result[card.bank_name][card.card_number] = cardStmts.map(s => ({
         id: s.id,
-        statement_date:   s.statement_date   ? s.statement_date.toISOString().substring(0,10)   : '',
-        payment_due_date: s.payment_due_date ? s.payment_due_date.toISOString().substring(0,10) : '',
+        statement_date:   s.statement_date_s   || '',
+        payment_due_date: s.payment_due_date_s || '',
         payable_amount:   parseFloat(s.payable_amount)||0,
         min_amount_due:   parseFloat(s.min_amount_due)||0,
         prev_balance:     s.prev_balance == null ? null : parseFloat(s.prev_balance),
@@ -846,7 +861,7 @@ app.get('/api/credit-cards/data', requireAuth, async (req, res) => {
         // inserts by count, so re-uploads never double them)
         transactions: txns.filter(t => t.statement_id === s.id).map(t => ({
             id:          t.id,
-            date:        t.txn_date ? t.txn_date.toISOString().substring(0,10) : '',
+            date:        t.txn_date_s || '',
             description: t.description||'',
             amount:      parseFloat(t.amount)||0,
             txn_type:    t.txn_type||'debit',
@@ -929,6 +944,138 @@ app.delete('/api/credit-cards/statement/:id', requireAuth, async (req, res) => {
     }
     res.json({ success:true });
   } catch(err) { res.status(500).json({ error:err.message }); }
+});
+
+// ── Undo a deleted statement ──────────────────────────────────────────────
+//
+// Deleting a statement takes its transactions with it, and the card too when it
+// was the card's last one. All three are archived in deleted_records, so
+// nothing is actually lost — but putting them back meant finding three separate
+// entries on the Logs page and restoring them in the right order, because
+// cc_statements needs its card and cc_transactions need their statement. In
+// practice that meant a mis-click could not be undone.
+//
+// These two routes list what was deleted and put one back whole: card first if
+// it is gone, then the statement, then every transaction — which is what keeps
+// Ownership, Department and the attached bill on each row, since those are
+// columns of cc_transactions and were archived with it.
+
+// A DATE column is archived as the UTC ISO text of a local-midnight Date, so
+// slicing the first ten characters hands back the day BEFORE in any timezone
+// ahead of UTC: 2026-11-25 comes out as "2026-11-24T18:30:00.000Z". Read it
+// back the way it was written.
+function archivedDate(v) {
+  const s = String(v || '');
+  if (!/T\d{2}:\d{2}/.test(s)) return s.slice(0, 10);
+  const d = new Date(s);
+  if (isNaN(d)) return s.slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// Everything archived for one deleted statement, newest first.
+async function deletedStatements(limit = 50) {
+  const [rows] = await db.query(
+    `SELECT id, record_id, record_data, summary, deleted_by_name, delete_reason,
+            DATE_FORMAT(deleted_at, '%d %b %Y, %h:%i %p') AS deleted_at_fmt, deleted_at
+       FROM deleted_records
+      WHERE source_table='cc_statements' AND restored_at IS NULL
+      ORDER BY deleted_at DESC, id DESC LIMIT ?`, [limit]);
+  const out = [];
+  for (const r of rows) {
+    let d = {}; try { d = JSON.parse(r.record_data) || {}; } catch (e) {}
+    const cardId = d.card_id ?? null;
+    let bank = '', card = '', cardMissing = false;
+    if (cardId != null) {
+      const [[live]] = await db.query('SELECT bank_name, card_number FROM cc_cards WHERE id=?', [cardId]);
+      if (live) { bank = live.bank_name; card = live.card_number; }
+      else {
+        // Gone as well, so the undo has to put it back first. The name below
+        // still comes from the archive, which is why this cannot be inferred
+        // from an empty bank — that was the first version's bug.
+        cardMissing = true;
+        // The card went with it; its number is in the archive.
+        const [[gone]] = await db.query(
+          `SELECT record_data FROM deleted_records
+            WHERE source_table='cc_cards' AND record_id=? ORDER BY id DESC LIMIT 1`, [cardId]);
+        if (gone) { let c = {}; try { c = JSON.parse(gone.record_data) || {}; } catch (e) {}
+          bank = c.bank_name || ''; card = c.card_number || ''; }
+      }
+    }
+    const [[{ cnt }]] = await db.query(
+      `SELECT COUNT(*) AS cnt FROM deleted_records
+        WHERE source_table='cc_transactions' AND restored_at IS NULL
+          AND (delete_reason=? OR record_data LIKE ?)`,
+      [`Cascade-deleted with cc_statements #${r.record_id}`, `%"statement_id":${r.record_id}%`]);
+    out.push({
+      archiveId: r.id, statementId: r.record_id, bank, card,
+      statementDate: archivedDate(d.statement_date),
+      period: d.statement_period || '', payable: Number(d.payable_amount) || 0,
+      transactions: Number(cnt) || 0, cardMissing,
+      deletedBy: r.deleted_by_name || '', deletedAt: r.deleted_at_fmt || '',
+    });
+  }
+  return out;
+}
+
+app.get('/api/credit-cards/deleted', requireAuth, async (req, res) => {
+  try {
+    if (!(await canAdminCreditCards(req.session))) return res.status(403).json({ error: 'Access denied' });
+    res.json({ rows: await deletedStatements() });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/credit-cards/deleted/:archiveId/restore', requireAuth, async (req, res) => {
+  try {
+    if (!(await canAdminCreditCards(req.session))) return res.status(403).json({ error: 'Access denied' });
+    const [[rec]] = await db.query(
+      `SELECT * FROM deleted_records WHERE id=? AND source_table='cc_statements'`, [req.params.archiveId]);
+    if (!rec) return res.status(404).json({ error: 'That deleted statement is no longer in the archive.' });
+    if (rec.restored_at) return res.status(409).json({ error: 'This statement has already been put back.' });
+
+    let d = {}; try { d = JSON.parse(rec.record_data) || {}; } catch (e) {}
+    const cardId = d.card_id ?? null;
+    const uid = req.session.userId;
+
+    // 1. The card, if it was deleted as the statement's last one. Without it the
+    //    statement's foreign key has nothing to point at.
+    let cardRestored = false;
+    if (cardId != null) {
+      const [[live]] = await db.query('SELECT id FROM cc_cards WHERE id=?', [cardId]);
+      if (!live) {
+        const [[archivedCard]] = await db.query(
+          `SELECT * FROM deleted_records
+            WHERE source_table='cc_cards' AND record_id=? AND restored_at IS NULL
+            ORDER BY id DESC LIMIT 1`, [cardId]);
+        if (!archivedCard) return res.status(409).json({
+          error: 'The card this statement belonged to is gone and is not in the archive, so it cannot be put back.' });
+        const cr = await restoreDeletedRecord(archivedCard, uid);
+        if (cr.error) return res.status(cr.status || 400).json({ error: `Could not put the card back: ${cr.error}` });
+        cardRestored = true;
+      }
+    }
+
+    // 2. The statement itself.
+    const sr = await restoreDeletedRecord(rec, uid);
+    if (sr.error) return res.status(sr.status || 400).json({ error: sr.error });
+
+    // 3. Its transactions — this is what brings Ownership, Department and the
+    //    bill back, since they are columns on these rows.
+    const [txnRecs] = await db.query(
+      `SELECT * FROM deleted_records
+        WHERE source_table='cc_transactions' AND restored_at IS NULL
+          AND (delete_reason=? OR record_data LIKE ?) ORDER BY id`,
+      [`Cascade-deleted with cc_statements #${rec.record_id}`, `%"statement_id":${rec.record_id}%`]);
+    let txnBack = 0; const txnFailed = [];
+    for (const t of txnRecs) {
+      const r = await restoreDeletedRecord(t, uid);
+      if (r.error) txnFailed.push(r.error); else txnBack++;
+    }
+
+    res.json({ success: true, statementId: rec.record_id, cardRestored, transactions: txnBack,
+      // Reported rather than swallowed: the statement is back either way, and a
+      // row that could not return is something the user must know about.
+      failed: txnFailed });
+  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // PATCH /api/credit-cards/card — rename a card.

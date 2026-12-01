@@ -3871,7 +3871,7 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
 <script src="/js/emk-creds.js?v=20261109a"></script>
 <script src="/js/portal.js?v=20261121a"></script>
 <script src="/js/payments.js?v=20261121a"></script>
-<script src="/js/mdo.js?v=20261201a"></script>
+<script src="/js/mdo.js?v=20261201b"></script>
 <!-- ⚠️ notify.js MUST load before meetings.js. meetings.js ends by calling
      init(), and init() calls ntMaybeOpen() — loading it later leaves that
      name undefined, and init()'s own catch turns the ReferenceError into a
@@ -4087,6 +4087,8 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
 <!-- CC Drive Upload — Rename File Modal -->
 <!-- data-react: the file-name pop-up is React (frontend/src/pages/CcRename.jsx), asked by _ccAskFilename; #ccRenameOverlay below is the fallback. -->
 <div id="ccRenameRoot" data-react="1" data-react-quiet="1"></div>
+<!-- "Recently deleted" statements, with Undo (frontend/src/pages/CcDeleted.jsx), opened by ccOpenDeleted. React only: there is no fallback, and the button that opens it is hidden without React. -->
+<div id="ccDeletedRoot" data-react="1" data-react-quiet="1"></div>
 <div id="ccRenameOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1100;align-items:center;justify-content:center">
   <div style="background:#fff;border-radius:16px;padding:28px 28px 22px;width:min(460px,94vw);box-shadow:0 16px 48px rgba(0,0,0,.22)">
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:18px">

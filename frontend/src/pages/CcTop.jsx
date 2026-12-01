@@ -59,6 +59,13 @@ export default function CcTop() {
         📄 Upload
         <input type="file" accept=".pdf" ref={css('display:none')} onChange={e => legacy('ccUploadPdf', e.target)} />
       </label>
+      {/* Undoing a deleted statement needs the same right as deleting one. */}
+      {v.canAdmin
+        ? <button onClick={() => legacy('ccOpenDeleted')} title="Put back a statement that was deleted — with its transactions, Ownership, Department and bill"
+            ref={css('display:inline-flex;align-items:center;gap:7px;padding:8px 14px;background:#fff;color:#475569;border:1.5px solid #e2e8f0;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit')}>
+            🗑 Recently deleted
+          </button>
+        : null}
       <div ref={css('font-size:12px;color:#64748b')}><Status s={v.status} /></div>
     </>
   );

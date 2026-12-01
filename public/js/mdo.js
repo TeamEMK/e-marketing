@@ -288,7 +288,7 @@ function _ccTopPush(patch) {
 async function loadCreditCards() {
   const dd = document.getElementById('ccBankDropdown');
   // Read-only viewers get no statement upload
-  if (!_ccTopPush({ banks: CC_BANKS, bank: _ccActiveBank || '', canEdit: ccCanEdit() })) {
+  if (!_ccTopPush({ banks: CC_BANKS, bank: _ccActiveBank || '', canEdit: ccCanEdit(), canAdmin: ccCanAdmin() })) {
     if (dd) {
       dd.innerHTML = '<option value="">— Select Bank —</option>' +
         CC_BANKS.map(b => `<option value="${b}">${b}</option>`).join('');
@@ -1313,6 +1313,62 @@ function ccSearchTxns(si) {
   // Sync select-all state after search
   ccRowChkChange(si);
   ccRefreshSummaryIfOpen(si);
+}
+
+// ── "Recently deleted", with Undo (frontend/src/pages/CcDeleted.jsx) ──────
+// Deleting a statement takes its transactions, and the card too when it was the
+// card's last one. All of it is archived, but putting it back used to mean
+// finding three separate entries on the Logs page and restoring them in the
+// right order — so in practice a mis-click could not be undone.
+let CC_DELETED_REACT = null, _ccDeletedView = null;
+function ccDeletedSetReact(fn) { CC_DELETED_REACT = fn; if (fn && _ccDeletedView) fn(_ccDeletedView); }
+function _ccDeletedPush(view) {
+  _ccDeletedView = view;
+  if (CC_DELETED_REACT) { CC_DELETED_REACT(view); return true; }
+  const root = document.getElementById('ccDeletedRoot');
+  if (!root) return false;
+  emkReactMount('ccdeleted', root);
+  return true;
+}
+function ccCloseDeleted() { _ccDeletedPush(null); }
+
+async function ccOpenDeleted() {
+  if (!ccCanAdmin()) return;
+  _ccDeletedPush({ loading: true, rows: [] });
+  const r = await api('/api/credit-cards/deleted');
+  if (!r || r.error) return _ccDeletedPush({ error: (r && r.error) || 'Could not read the deleted statements', rows: [] });
+  _ccDeletedPush({ rows: r.rows || [] });
+}
+
+async function ccUndoDeleted(archiveId) {
+  if (!ccCanAdmin() || !_ccDeletedView) return;
+  // The row being put back is marked so its button says so and the others are
+  // held, since a restore writes several tables and should not be raced.
+  _ccDeletedPush({ ..._ccDeletedView, busy: archiveId });
+  const r = await api(`/api/credit-cards/deleted/${archiveId}/restore`, 'POST');
+  if (!r || r.error) {
+    _ccDeletedPush({ ..._ccDeletedView, busy: null });
+    return showToast((r && r.error) || 'Undo failed', 'error');
+  }
+  try {
+    const fresh = await api('/api/credit-cards/data');
+    if (fresh && !fresh.error) { _ccDeletedData(fresh); }
+  } catch (e) {}
+  const back = await api('/api/credit-cards/deleted');
+  _ccDeletedPush({ rows: (back && back.rows) || [], busy: null });
+  const bits = [`${r.transactions} transaction${r.transactions === 1 ? '' : 's'}`];
+  if (r.cardRestored) bits.push('and its card');
+  showToast(`Statement is back with ${bits.join(' ')}`);
+  // A row that could not come back is said out loud, not swallowed.
+  if ((r.failed || []).length) showToast(`${r.failed.length} transaction(s) could not be put back`, 'error');
+}
+
+// The page redraw after an undo, kept out of ccUndoDeleted so the pop-up stays
+// open and in step while the page behind it refreshes.
+function _ccDeletedData(fresh) {
+  _ccData = fresh;
+  ccSyncPreviewUrls();
+  ccRenderDetail();
 }
 
 // Rename a card. The number shown is whatever the statement was parsed as, and

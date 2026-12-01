@@ -43,6 +43,7 @@ const PAGES = {
   ccsummary: lazy(() => import('./pages/CcSummary.jsx')),
   ccpickers: lazy(() => import('./pages/CcPickers.jsx')),
   ccrename: lazy(() => import('./pages/CcRename.jsx')),
+  ccdeleted: lazy(() => import('./pages/CcDeleted.jsx')),
   dashrows: lazy(() => import('./pages/DashRows.jsx')),
   dashcards: lazy(() => import('./pages/DashCards.jsx')),
   dashbtns: lazy(() => import('./pages/DashBtns.jsx')),

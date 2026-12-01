@@ -8769,6 +8769,10 @@ require('./backend/routes/credit-cards')(app, {
   db,
   requireAuth,
   archiveDeleted,
+  // Undo for a deleted statement. The route module reuses this rather than
+  // writing its own INSERT, so a restore from the Credit Card page and one from
+  // the Logs page put the row back the same way.
+  restoreDeletedRecord,
   canViewCreditCards,
   canEditCreditCards,
   canAdminCreditCards,
@@ -12916,6 +12920,9 @@ const DELETED_RECORDS_RETENTION_DAYS = Number(process.env.DELETED_RECORDS_RETENT
 // the record of who deleted it are both gone for good. Owner-approved
 // (2026-07-16) as an explicit trade for keeping the table from growing without
 // bound (record_data can carry base64 photos).
+// Credit card rows are a second exception (2026-12-01): a deleted statement is
+// the only copy of that month's Ownership, Department and bill links, and the
+// Credit Card page offers to undo the delete, so they are kept for good.
 // Deleted users are the exception (2026-10-30): their tasks show the name from
 // here (fillDeletedUserNames), so past the window a user row is cut down to
 // id, name and email and kept, instead of dropped.
@@ -12929,11 +12936,17 @@ async function purgeDeletedRecords() {
     await db.query('UPDATE deleted_records SET record_data=? WHERE id=?',
       [JSON.stringify({ slim: true, id: d.id ?? null, name: d.name ?? '', email: d.email ?? '' }), o.id]);
   }
+  // Credit card rows are kept for good, like users. A deleted statement is the
+  // only copy of that month's Ownership, Department and bill links, and the
+  // Credit Card page offers to undo the delete — an offer that quietly stopped
+  // being true on the 61st day. Statements are a few rows each, so keeping them
+  // costs almost nothing next to losing a year-old month with no warning.
+  const KEPT = `source_table NOT IN ('users','cc_cards','cc_statements','cc_transactions')`;
   const [[{ due }]] = await db.query(
-    `SELECT COUNT(*) AS due FROM deleted_records WHERE deleted_at < NOW() - INTERVAL ? DAY AND source_table<>'users'`, [days]);
+    `SELECT COUNT(*) AS due FROM deleted_records WHERE deleted_at < NOW() - INTERVAL ? DAY AND ${KEPT}`, [days]);
   if (!due) return { purged: 0, retentionDays: days };
   const [r] = await db.query(
-    `DELETE FROM deleted_records WHERE deleted_at < NOW() - INTERVAL ? DAY AND source_table<>'users'`, [days]);
+    `DELETE FROM deleted_records WHERE deleted_at < NOW() - INTERVAL ? DAY AND ${KEPT}`, [days]);
   const purged = r.affectedRows || 0;
   console.log(`purgeDeletedRecords: removed ${purged} archive row(s) older than ${days} days`);
   return { purged, retentionDays: days };
