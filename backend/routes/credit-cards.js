@@ -1056,6 +1056,27 @@ app.post('/api/credit-cards/deleted/:archiveId/restore', requireAuth, async (req
     let d = {}; try { d = JSON.parse(rec.record_data) || {}; } catch (e) {}
     const cardId = d.card_id ?? null;
     const uid = req.session.userId;
+    const stmtDate = archivedDate(d.statement_date);
+
+    // 0. That month's slot has to be free. cc_statements is
+    //    UNIQUE (card_id, statement_date), so a card that has since been given
+    //    another statement for the same month — a re-upload, usually — leaves
+    //    nowhere to put this one back. Checked BEFORE anything is written: the
+    //    card is restored below, and failing after that would leave a card
+    //    behind with no statements on it.
+    if (cardId != null && stmtDate) {
+      const [[clash]] = await db.query(
+        'SELECT id FROM cc_statements WHERE card_id=? AND statement_date=? LIMIT 1', [cardId, stmtDate]);
+      if (clash) {
+        const [[card]] = await db.query('SELECT bank_name, card_number FROM cc_cards WHERE id=?', [cardId]);
+        const name = card ? `${card.bank_name} ${card.card_number}` : 'that card';
+        return res.status(409).json({
+          error: `${name} already has a statement dated ${stmtDate} — it was uploaded again after this one was deleted. `
+               + 'Delete that statement first if you want this copy back, then undo again.',
+          clashDate: stmtDate,
+        });
+      }
+    }
 
     // 1. The card, if it was deleted as the statement's last one. Without it the
     //    statement's foreign key has nothing to point at.
@@ -1069,6 +1090,15 @@ app.post('/api/credit-cards/deleted/:archiveId/restore', requireAuth, async (req
             ORDER BY id DESC LIMIT 1`, [cardId]);
         if (!archivedCard) return res.status(409).json({
           error: 'The card this statement belonged to is gone and is not in the archive, so it cannot be put back.' });
+        // cc_cards is UNIQUE (bank_name, card_number): if that number is on a
+        // card again — re-uploaded, or merged into another and renamed back —
+        // the archived row cannot return under it.
+        let c = {}; try { c = JSON.parse(archivedCard.record_data) || {}; } catch (e) {}
+        const [[taken]] = await db.query(
+          'SELECT id FROM cc_cards WHERE bank_name=? AND card_number=? LIMIT 1', [c.bank_name, c.card_number]);
+        if (taken) return res.status(409).json({
+          error: `${c.bank_name} ${c.card_number} is on the page again under a different card row, `
+               + 'so this statement cannot be put back on the card it was deleted from.' });
         const cr = await restoreDeletedRecord(archivedCard, uid);
         if (cr.error) return res.status(cr.status || 400).json({ error: `Could not put the card back: ${cr.error}` });
         cardRestored = true;
@@ -1096,7 +1126,18 @@ app.post('/api/credit-cards/deleted/:archiveId/restore', requireAuth, async (req
       // Reported rather than swallowed: the statement is back either way, and a
       // row that could not return is something the user must know about.
       failed: txnFailed });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) {
+    // The checks above cover the clashes we know of. Anything else must still
+    // not reach the screen as database text: "Duplicate entry '75-2026-10-25'
+    // for key 'uq_stmt'" was shown to a user and said nothing they could act on.
+    console.error('credit-card undo failed:', err.message);
+    const dup = err.code === 'ER_DUP_ENTRY';
+    res.status(dup ? 409 : 500).json({
+      error: dup
+        ? 'Something with the same date is already there, so this statement cannot be put back. Reload the page to see what changed.'
+        : 'Could not put the statement back. Nothing was changed — please try again.',
+    });
+  }
 });
 
 // PATCH /api/credit-cards/card — rename a card.
