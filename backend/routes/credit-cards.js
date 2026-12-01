@@ -223,6 +223,7 @@ Rules for ALL banks:
 - "transactions" must always be present ([] if none found)
 - All dates in DD/MM/YYYY format
 - "Previous Balance" is the balance carried in from the last statement, from the account summary — labelled e.g. "Last Bill Amount" (RBL), "Previous Statement Dues" / "Opening Balance" (HDFC), "Previous Balance" (Axis, ICICI, SBI, SCB), "Opening Balance" (AMEX). Numeric only; prefix "-" if it is a credit balance; "" if not printed
+- "Credit Card No." must be the MASKED CARD number as printed — e.g. "462269XXXXXX0068", "539494******7928", "XXXX XXXX XXXX XX54". Never return an account number for it. Standard Chartered in particular labels only "Credit Card Account Number" (a plain 16-digit account number, e.g. 1030000000994628); its card number is the masked one printed beside the product name (e.g. "DigiSmart  462269XXXXXX0068") or in the Rewards Points Summary table's "Card Number" column — return that. If the statement shows only an unmasked account number and no masked card number anywhere, return ""
 
 ════ HDFC BANK field names in the PDF: ════
   Credit Card No.  ← "Credit Card Number" or "Card Number"
@@ -600,10 +601,30 @@ function parseSbiCC(j, txns) {
   return { bankName:'SBI', cardNumber, statementDate:stmtDate, paymentDueDate:dueDate, payableAmount:payable, minAmountDue:minDue, statementPeriod:period, transactions };
 }
 
+// The card number a statement prints is masked — 462269XXXXXX0068,
+// 539494******7928, XXXX XXXX XXXX XX54. An all-digit value is something else.
+//
+// SCB is why this exists. Its statement labels exactly one number, "Credit Card
+// Account Number: 1030000000994628", and that is the ACCOUNT; the card number
+// sits unlabelled beside the product name (DigiSmart 462269XXXXXX0068) and in
+// the Rewards Points Summary. Whichever the extraction happened to return won,
+// so the same card arrived as an account number some months and a card number
+// others, and each spelling became a card of its own. matchExistingCard could
+// not join them either: the digits really are different.
+//
+// Preferring a masked candidate is the rule that separates the two. Falling
+// back to the first non-empty value keeps every bank behaving as it did when
+// nothing masked is on offer.
+function pickCardNumber(...candidates) {
+  const list = candidates.map(c => String(c || '').trim()).filter(Boolean);
+  return list.find(c => /[Xx*]/.test(c)) || list[0] || 'Unknown Card';
+}
+
 function parseScbCC(j, txns) {
   const f          = j.fields || j;
-  // SCB PDF: Card No. shown as card type (DigiSmart etc.) — card number may be separate
-  const cardNumber = f['Credit Card No.'] || f['Card Number'] || f['Card No.'] || f['DigiSmart'] || 'Unknown Card';
+  // SCB PDF: "Credit Card No." is usually the ACCOUNT number here — see
+  // pickCardNumber. DigiSmart is the product banner that carries the real one.
+  const cardNumber = pickCardNumber(f['DigiSmart'], f['Credit Card No.'], f['Card Number'], f['Card No.']);
   // SCB PDF: "Statement Date"
   const stmtDate   = parseCCDateDMY(f['Statement Date']) || parseCCDateLong(f['Statement Date']);
   // SCB PDF: "Payment Due Date"
