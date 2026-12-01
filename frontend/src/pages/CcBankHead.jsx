@@ -137,7 +137,8 @@ export default function CcBankHead() {
   const fMin = view?.filter?.amtMin || '', fMax = view?.filter?.amtMax || '';
   useEffect(() => { setAmt({ min: fMin, max: fMax }); }, [fMin, fMax, view]);
   if (!view || !view.cards) return null;
-  const { cards, active, color, filter, label, sub, canMerge } = view;
+  const { cards, active, color, filter, label, sub, canAdmin } = view;
+  const canMerge = canAdmin && cards.length > 1;
   const focus = { onFocus: e => { e.currentTarget.style.borderColor = '#4f46e5'; }, onBlur: e => { e.currentTarget.style.borderColor = '#e2e8f0'; } };
   const amtInput = (key, id, ph) => (
     <input id={id} type="number" placeholder={ph} value={amt[key]} onChange={e => setAmt(a => ({ ...a, [key]: e.target.value }))}
@@ -147,25 +148,30 @@ export default function CcBankHead() {
   return (
     <div ref={css('display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:16px;flex-wrap:wrap')}>
       {/* Card tabs (left) */}
-      <div ref={css('display:flex;align-items:center;gap:8px;flex-wrap:wrap')}>
+      <div ref={css('display:flex;align-items:center;gap:14px;flex-wrap:wrap')}>
         {cards.map(cn => {
           const on = cn === active;
+          // The small button belongs to the card it is attached to, so it is
+          // drawn joined to that chip — square where they meet, no gap. Loose
+          // between two chips it read as if it belonged to the wrong one.
+          // ✎ on the selected card renames it; ⇄ on any other folds that one
+          // into the selected card, which is why the selected card has no ⇄.
+          const extra = !canAdmin ? null
+            : on ? { icon: '✎', call: 'ccRenameCard', title: 'This number is wrong? Rename this card. Its statements stay where they are.' }
+            : canMerge ? { icon: '⇄', call: 'ccMergeCard', title: 'Same card as the selected one? Move its statements across and drop this number.' }
+            : null;
           const tab = (
             <button key={cn} onClick={() => legacy('ccSelectCard', cn)}
-              ref={css(`padding:7px 16px;border-radius:20px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid ${on ? color : '#e2e8f0'};background:${on ? color : '#fff'};color:${on ? '#fff' : '#374151'};transition:all .15s;white-space:nowrap`)}>
+              ref={css(`padding:7px 16px;border-radius:${extra ? '20px 0 0 20px' : '20px'};font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid ${on ? color : '#e2e8f0'};background:${on ? color : '#fff'};color:${on ? '#fff' : '#374151'};transition:all .15s;white-space:nowrap`)}>
               {`💳 ${cn}`}
             </button>
           );
-          // The same card is sometimes listed twice: the mask changes between
-          // uploads, or a statement's number was read wrong. ⇄ folds this card
-          // into the selected one, which is why the selected one has none.
-          if (on || !canMerge) return tab;
+          if (!extra) return tab;
           return (
-            <span key={cn} ref={css('display:inline-flex;align-items:center;gap:3px')}>
+            <span key={cn} ref={css('display:inline-flex;align-items:stretch')}>
               {tab}
-              <button onClick={() => legacy('ccMergeCard', cn)}
-                title="Same card as the selected one? Move its statements across and drop this number."
-                ref={css('padding:6px 8px;border-radius:14px;font-size:12px;line-height:1;cursor:pointer;border:1.5px solid #e2e8f0;background:#fff;color:#64748b;font-family:inherit')}>⇄</button>
+              <button onClick={() => legacy(extra.call, cn)} title={extra.title}
+                ref={css(`padding:0 10px;border-radius:0 20px 20px 0;font-size:12px;line-height:1;cursor:pointer;border:1.5px solid ${on ? color : '#e2e8f0'};border-left:none;background:${on ? color : '#fff'};color:${on ? '#fff' : '#64748b'};font-family:inherit`)}>{extra.icon}</button>
             </span>
           );
         })}

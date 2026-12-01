@@ -917,9 +917,9 @@ function ccPaintBankHead() {
   const view = bank && _ccData[bank] ? {
     cards: Object.keys(_ccData[bank]), active: _ccActiveCard, color: CC_BANK_COLORS[bank] || '#64748b',
     filter: { ..._ccFilter }, label: ccFilterLabel(), sub: ccFilterSubLabel(),
-    // Shows the ⇄ on the cards that are not selected — only an admin, and only
-    // when there is another card to fold the selected one's twin into.
-    canMerge: ccCanAdmin() && Object.keys(_ccData[bank]).length > 1,
+    // Drives the small button attached to each card tab: ✎ on the selected one
+    // (rename), ⇄ on the others (merge into the selected one). Admin only.
+    canAdmin: ccCanAdmin(),
   } : {};
   if (CC_BANK_HEAD_REACT) return CC_BANK_HEAD_REACT(view);
   emkReactMount('ccbankhead', document.getElementById('ccBankHead'));
@@ -1315,6 +1315,30 @@ function ccSearchTxns(si) {
   ccRefreshSummaryIfOpen(si);
 }
 
+// Rename a card. The number shown is whatever the statement was parsed as, and
+// SCB prints an account number where the card number belongs — merging cannot
+// fix that, because the number kept is the one that was selected.
+async function ccRenameCard(cardNum) {
+  if (!ccCanAdmin()) return;
+  const bank = _ccActiveBank;
+  if (!bank || !cardNum) return;
+  const next = await appPromptText(
+    `What should this card be called? Its ${(_ccData[bank]?.[cardNum] || []).length} statement(s) stay where they are — only the label changes.`,
+    { title: 'Rename card', value: cardNum, placeholder: 'e.g. 454198XXXXXX1311', okLabel: 'Rename' });
+  if (next === null) return;
+  const clean = String(next).trim();
+  if (!clean || clean === cardNum) return;
+  const r = await api('/api/credit-cards/card', 'PATCH', { bankName: bank, cardNumber: cardNum, newNumber: clean });
+  if (!r || r.error) return showToast((r && r.error) || 'Rename failed', 'error');
+  try {
+    const fresh = await api('/api/credit-cards/data');
+    if (fresh && !fresh.error) { _ccData = fresh; ccSyncPreviewUrls(); }
+  } catch (e) {}
+  if (_ccActiveCard === cardNum) _ccActiveCard = r.cardNumber;
+  ccRenderDetail();
+  showToast(`Renamed to ${r.cardNumber}`);
+}
+
 // Fold `fromCard` into the card that is currently selected. The server decides
 // whether it is allowed — it refuses when both carry a statement for the same
 // month, because then they are not one card.
@@ -1644,18 +1668,22 @@ function ccRenderDetail() {
   // between uploads, or a statement's number was read wrong — so an admin gets
   // a ⇄ on every card that is NOT selected: it folds that one into the selected
   // card. The selected card is the one that stays, which is why it has no ⇄.
-  const canMerge = ccCanAdmin() && cards.length > 1;
+  const canAdmin = ccCanAdmin();
+  const canMerge = canAdmin && cards.length > 1;
   const cardTabs = cards.map(cn => {
     const active = cn === _ccActiveCard;
+    const extra = !canAdmin ? null
+      : active ? { icon: '✎', call: 'ccRenameCard', title: 'This number is wrong? Rename this card. Its statements stay where they are.' }
+      : canMerge ? { icon: '⇄', call: 'ccMergeCard', title: 'Same card as the selected one? Move its statements across and drop this number.' }
+      : null;
     const tab = `<button onclick="ccSelectCard(${jsArg(cn)})"
-      style="padding:7px 16px;border-radius:20px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid ${active?color:'#e2e8f0'};background:${active?color:'#fff'};color:${active?'#fff':'#374151'};transition:all .15s;white-space:nowrap">
+      style="padding:7px 16px;border-radius:${extra?'20px 0 0 20px':'20px'};font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid ${active?color:'#e2e8f0'};background:${active?color:'#fff'};color:${active?'#fff':'#374151'};transition:all .15s;white-space:nowrap">
       💳 ${dtEscape(cn)}
     </button>`;
-    if (active || !canMerge) return tab;
-    const merge = `<button onclick="ccMergeCard(${jsArg(cn)})"
-      title="Same card as the selected one? Move its statements across and drop this number."
-      style="padding:6px 8px;border-radius:14px;font-size:12px;line-height:1;cursor:pointer;border:1.5px solid #e2e8f0;background:#fff;color:#64748b">⇄</button>`;
-    return `<span style="display:inline-flex;align-items:center;gap:3px">${tab}${merge}</span>`;
+    if (!extra) return tab;
+    const side = `<button onclick="${extra.call}(${jsArg(cn)})" title="${dtEscape(extra.title)}"
+      style="padding:0 10px;border-radius:0 20px 20px 0;font-size:12px;line-height:1;cursor:pointer;border:1.5px solid ${active?color:'#e2e8f0'};border-left:none;background:${active?color:'#fff'};color:${active?'#fff':'#64748b'}">${extra.icon}</button>`;
+    return `<span style="display:inline-flex;align-items:stretch">${tab}${side}</span>`;
   }).join('');
 
   panel.innerHTML = `

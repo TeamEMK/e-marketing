@@ -931,6 +931,36 @@ app.delete('/api/credit-cards/statement/:id', requireAuth, async (req, res) => {
   } catch(err) { res.status(500).json({ error:err.message }); }
 });
 
+// PATCH /api/credit-cards/card — rename a card.
+//
+// The number stored is whatever the statement was parsed as, and that is not
+// always the card: SCB prints an account number where the card number belongs,
+// so cards end up labelled 1010000006084266. Merging cannot fix it — the number
+// kept is the one that was selected — and nothing else could rename it, so a
+// wrong label was permanent. The statements do not move; only the label.
+app.patch('/api/credit-cards/card', requireAuth, async (req, res) => {
+  try {
+    if (!(await canAdminCreditCards(req.session))) return res.status(403).json({ error: 'Access denied' });
+    const bankName = String(req.body.bankName || '').trim();
+    const cardNumber = String(req.body.cardNumber || '').trim();
+    const newNumber = String(req.body.newNumber || '').trim();
+    if (!bankName || !cardNumber || !newNumber) return res.status(400).json({ error: 'Bank, the current number and the new number are all required.' });
+    if (newNumber.length > 50) return res.status(400).json({ error: 'A card number can be at most 50 characters.' });
+    if (newNumber === cardNumber) return res.json({ success: true, cardNumber });
+
+    const [[card]] = await db.query('SELECT id FROM cc_cards WHERE bank_name=? AND card_number=?', [bankName, cardNumber]);
+    if (!card) return res.status(404).json({ error: 'That card is no longer there. Reload the page and try again.' });
+    // cc_cards is UNIQUE (bank_name, card_number): renaming onto a number the
+    // bank already has would fail. That is a merge, and it has its own button,
+    // so say so rather than report a database error.
+    const [[taken]] = await db.query('SELECT id FROM cc_cards WHERE bank_name=? AND card_number=?', [bankName, newNumber]);
+    if (taken) return res.status(409).json({ error: `${bankName} already has a card numbered ${newNumber}. To put them together, use ⇄ instead.` });
+
+    await db.query('UPDATE cc_cards SET card_number=? WHERE id=?', [newNumber, card.id]);
+    res.json({ success: true, cardNumber: newNumber });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // POST /api/credit-cards/merge-cards — fold one card's statements into another.
 //
 // The same card reaches us under different numbers: the mask changes between
