@@ -219,6 +219,12 @@ export function CeCard() {
         <div ref={css('font-size:12px;color:#64748b')}>Sent from the app's mailbox<span hidden={!from}> as <b>{from}</b></span>; replies come to your own email.</div>
         <div ref={css('display:flex;gap:10px')}>
           <button className="btn btn-outline" onClick={() => legacy('ceClear', io)}>Clear</button>
+          {/* Send puts everyone in To, so they all see each other and all get
+              the same words. This one gives each person their own email with
+              their own figures — see ceSendEach in compose-mail.js. */}
+          <button className="btn btn-outline" disabled={busy}
+            title="One email per person, each with their own figures and only their own name on it"
+            onClick={() => legacy('ceSendEach', io)}>Send individually</button>
           <button className="btn btn-primary" disabled={busy} onClick={() => legacy('ceSend', io)}>{busy ? 'Sending…' : 'Send'}</button>
         </div>
       </div>
