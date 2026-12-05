@@ -20,9 +20,19 @@ export default function SearchSelect({ value, onChange, options, style, classNam
   const q = query.toLowerCase().trim();
   const filtered = open ? options.filter(o => String(o.label).toLowerCase().includes(q)) : [];
 
+  // At least as wide as the input, wider when an option needs it (on a phone a narrow
+  // box cut "Business Automation" to "Business ..."), never off screen; past that
+  // width an option wraps (overlays.css .ss-opt). Same rule as app.html's enhancer.
   const place = () => {
     const r = inputRef.current && inputRef.current.getBoundingClientRect();
-    if (r) setPos({ left: r.left, top: r.bottom + 4, width: r.width, maxHeight: Math.max(120, Math.min(260, window.innerHeight - r.bottom - 12)) });
+    if (!r) return;
+    const room = window.innerWidth - 16;
+    const pw = panelRef.current ? panelRef.current.offsetWidth : r.width;
+    setPos({
+      left: Math.max(8, Math.min(r.left, window.innerWidth - pw - 8)), top: r.bottom + 4,
+      minWidth: Math.min(r.width, room), maxWidth: Math.min(room, Math.max(r.width, 360)),
+      maxHeight: Math.max(120, Math.min(260, window.innerHeight - r.bottom - 12)),
+    });
   };
   const show = () => {
     if (open || disabled) return;
@@ -73,7 +83,7 @@ export default function SearchSelect({ value, onChange, options, style, classNam
         onKeyDown={onKey}
       />
       {open && pos ? createPortal(
-        <div ref={panelRef} className="ss-panel ss-open" style={{ left: pos.left, top: pos.top, width: pos.width, maxHeight: pos.maxHeight }}>
+        <div ref={panelRef} className="ss-panel ss-open" style={{ left: pos.left, top: pos.top, width: 'max-content', minWidth: pos.minWidth, maxWidth: pos.maxWidth, maxHeight: pos.maxHeight }}>
           {filtered.length ? filtered.map((o, i) => (
             <div key={i + '|' + String(o.value)}
               className={`ss-opt${String(o.value) === String(value) ? ' ss-sel' : ''}${i === active ? ' ss-active' : ''}`}

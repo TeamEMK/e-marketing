@@ -25,7 +25,7 @@
 <link rel="stylesheet" href="/css/forms.css?v=20261101a"/>
 <link rel="stylesheet" href="/css/features.css?v=20261027c"/>
 <link rel="stylesheet" href="/css/mobile.css?v=20261027c"/>
-<link rel="stylesheet" href="/css/overlays.css?v=20261027c"/>
+<link rel="stylesheet" href="/css/overlays.css?v=20261117a"/>
 <link rel="stylesheet" href="/css/mobile-pass.css?v=20261120r"/>
 <link rel="stylesheet" href="/css/leads.css?v=20261027c"/>
 <link rel="stylesheet" href="/css/voice.css?v=20261027c"/>
@@ -3921,9 +3921,15 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
     function follow(){ cancelAnimationFrame(followId); const step = () => { if (!wrap.classList.contains('open')) return; position(); followId = requestAnimationFrame(step); }; followId = requestAnimationFrame(step); }
     function position(){
       const r = input.getBoundingClientRect();
-      panel.style.left = r.left + 'px';
+      // At least as wide as its box, wider when an option needs it (on a phone a
+      // narrow box cut "Business Automation" to "Business ..."), never off screen;
+      // past that width an option wraps (overlays.css .ss-opt).
+      const room = window.innerWidth - 16;
+      panel.style.width = 'max-content';
+      panel.style.minWidth = Math.min(r.width, room) + 'px';
+      panel.style.maxWidth = Math.min(room, Math.max(r.width, 360)) + 'px';
+      panel.style.left = Math.max(8, Math.min(r.left, window.innerWidth - panel.offsetWidth - 8)) + 'px';
       panel.style.top = (r.bottom + 4) + 'px';
-      panel.style.width = r.width + 'px';
       panel.style.maxHeight = Math.max(120, Math.min(260, window.innerHeight - r.bottom - 12)) + 'px';
     }
     let filtered = [], active = -1;
