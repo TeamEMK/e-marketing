@@ -252,10 +252,10 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
     </div>
 
     <div class="nav-divider"></div>
-    <div class="nav-item" onclick="navigate('attendance',this)">
-      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 2m6-2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-      <span class="nav-label-text">Attendance</span>
-    </div>
+    <!-- Attendance is off the sidebar for now, at the user's request (2026-12-05).
+         Only this nav item was taken out: #page-attendance below, the route in
+         hrm.js, Attendance.jsx and the backend are all still here, so putting
+         the tab back is this block and nothing else. -->
     <div class="nav-item" onclick="navigate('profile',this)">
       <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
       <span class="nav-label-text">Profile</span>
