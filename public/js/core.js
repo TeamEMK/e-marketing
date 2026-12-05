@@ -192,7 +192,7 @@ function renderManpurTasksBtn() {
        onclick="window.open('${MANPUR_TASKS_URL}','_blank','noopener')">⛽ Manpur Tasks</button>`);
 }
 
-// Business Automation Credentials — opens the EMK Credentials page in the
+// "BA Credentials" (Business Automation) — opens the EMK Credentials page in the
 // same window (emk-creds.js). /api/me sets ME.canSeeEmkCredentials only for
 // the user ids in BA_CREDENTIALS_VIEWER_IDS (server.js); everyone else gets
 // no button. Same repaint rule as the Manpur button, since loadDashboard()
@@ -208,7 +208,7 @@ function renderBaCredentialsBtn() {
   b.className = 'btn';
   b.title = 'Client credentials, from the EMK Client Credentials sheet';
   b.style.cssText = 'background:#0f766e;color:#fff';
-  b.textContent = '🔐 Business Automation Credentials';
+  b.textContent = '🔐 BA Credentials';
   b.onclick = () => navigate('emkcreds');
   wrap.insertAdjacentElement('afterbegin', b);
 }

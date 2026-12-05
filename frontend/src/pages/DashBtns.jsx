@@ -27,7 +27,7 @@ export default function DashBtns() {
       : null}
     {v.ba
       ? <button key="ba" id="baCredentialsBtn" type="button" className="btn" title="Client credentials, from the EMK Client Credentials sheet"
-          ref={baStyle} onClick={() => legacy('navigate', 'emkcreds')}>🔐 Business Automation Credentials</button>
+          ref={baStyle} onClick={() => legacy('navigate', 'emkcreds')}>🔐 BA Credentials</button>
       : null}
     {v.manpur
       ? <button key="manpur" id="manpurTasksBtn" className="btn" ref={css('background:#0ea5e9;color:#fff')}
