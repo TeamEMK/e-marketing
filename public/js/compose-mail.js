@@ -466,7 +466,13 @@ function ceSendEach(io) {
 
   const o = document.createElement('div');
   o.id = 'cemOverlay';
-  o.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1100;display:flex;align-items:center;justify-content:center');
+  // ⚠️ BELOW .modal-overlay, which is z-index 1000 (modals.css).
+  //
+  // This panel asks appConfirm() before sending. At 1100 that confirmation
+  // opened BEHIND the panel: the user pressed Send, saw nothing happen, and the
+  // app sat waiting for an answer they could not reach. A confirmation must
+  // always sit above the thing it is confirming.
+  o.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:999;display:flex;align-items:center;justify-content:center');
   o.innerHTML =
     '<div style="background:#fff;border-radius:16px;padding:22px;width:min(900px,96vw);max-height:90vh;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.22)">' +
       '<div style="display:flex;align-items:flex-start;gap:12px;margin-bottom:14px">' +
@@ -476,7 +482,11 @@ function ceSendEach(io) {
         '</div>' +
         '<button type="button" onclick="cemClose()" style="background:#f1f5f9;border:0;border-radius:8px;width:32px;height:32px;font-size:16px;cursor:pointer;color:#475569">&times;</button>' +
       '</div>' +
-      '<textarea id="cemPaste" placeholder="Name\tHours\tLate&#10;Naman Gupta\t142\t6&#10;Ritu Tilokani\t118\t9" ' +
+      // oninput, not just the button: a user pasted the table, pressed Send and
+      // nothing happened, because Send stays disabled until the list is read.
+      // Reading it as soon as there is something to read makes that step
+      // invisible; the button stays as a way to re-read after an edit.
+      '<textarea id="cemPaste" oninput="cemRead(true)" placeholder="Name\tHours\tLate&#10;Naman Gupta\t142\t6&#10;Ritu Tilokani\t118\t9" ' +
         'style="width:100%;box-sizing:border-box;min-height:120px;border:1.5px solid #e2e8f0;border-radius:10px;padding:10px 12px;font-size:13px;font-family:ui-monospace,Consolas,monospace;outline:none;resize:vertical"></textarea>' +
       '<div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap">' +
         '<button type="button" class="btn btn-outline btn-sm" onclick="cemRead()">Read the list</button>' +
@@ -484,7 +494,10 @@ function ceSendEach(io) {
       '</div>' +
       '<div id="cemBody" style="overflow:auto;flex:1;margin-top:12px"></div>' +
       '<div id="cemFoot" style="display:flex;gap:10px;justify-content:flex-end;align-items:center;margin-top:14px;border-top:1px solid #f1f5f9;padding-top:12px">' +
-        '<span id="cemProgress" style="margin-right:auto;font-size:12px;color:#64748b"></span>' +
+        // Filled in from the start, not only once something has been read:
+        // the panel opens with Send disabled, and a disabled button that
+        // explains itself only after you interact is the bug all over again.
+        '<span id="cemProgress" style="margin-right:auto;font-size:12px;color:#64748b">Paste the list above to begin.</span>' +
         '<button type="button" class="btn btn-outline" onclick="cemClose()">Cancel</button>' +
         '<button type="button" class="btn btn-primary" id="cemSendBtn" disabled onclick="cemSend()">Send</button>' +
       '</div>' +
@@ -493,11 +506,23 @@ function ceSendEach(io) {
   setTimeout(function () { const t = document.getElementById('cemPaste'); if (t) t.focus(); }, 50);
 }
 
-function cemRead() {
+// `quiet` is passed while typing: the box is half-filled most of that time, and
+// scolding someone mid-paste would be noise.
+function cemRead(quiet) {
   const raw = (document.getElementById('cemPaste') || {}).value || '';
   const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const hint = document.getElementById('cemHint');
-  if (lines.length < 2) { if (hint) hint.textContent = 'Paste the column names and at least one person.'; return; }
+  if (lines.length < 2) {
+    if (hint) hint.textContent = quiet ? '' : 'Paste the column names and at least one person.';
+    if (!quiet) return;
+    // Half a table is not a list: clear what was read before, so Send cannot
+    // still be armed from an older paste.
+    CEM.rows = []; CEM.cols = [];
+    const body = document.getElementById('cemBody'); if (body) body.innerHTML = '';
+    const btn = document.getElementById('cemSendBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Send'; }
+    return;
+  }
   const cols = cemSplit(lines[0]).filter(Boolean);
   const rows = [];
   for (let i = 1; i < lines.length; i++) {
@@ -518,13 +543,16 @@ function cemRender() {
   const ready = CEM.rows.filter(r => CE_EMAIL_RE.test(r.email));
   const stuck = CEM.rows.length - ready.length;
 
+  // An Email column in the pasted table is already shown as the resolved
+  // address at the end of the row; printing it twice reads as a mistake.
+  const dataCols = CEM.cols.filter(c => !/^e-?mail$/i.test(c));
   const rowsHtml = CEM.rows.map(function (r, i) {
     const ok = CE_EMAIL_RE.test(r.email);
     const why = r.matches === 0 ? 'no one in the app has this name'
       : r.matches > 1 ? r.matches + ' people have this name' : '';
     return '<tr>' +
-      '<td style="padding:8px;border-top:1px solid #f1f5f9;font-size:13px">' + dtEscape(r.row[CEM.cols[0]] || '') + '</td>' +
-      CEM.cols.slice(1).map(c => '<td style="padding:8px;border-top:1px solid #f1f5f9;font-size:13px;color:#475569">' + dtEscape(r.row[c] || '') + '</td>').join('') +
+      '<td style="padding:8px;border-top:1px solid #f1f5f9;font-size:13px">' + dtEscape(r.row[dataCols[0]] || '') + '</td>' +
+      dataCols.slice(1).map(c => '<td style="padding:8px;border-top:1px solid #f1f5f9;font-size:13px;color:#475569">' + dtEscape(r.row[c] || '') + '</td>').join('') +
       '<td style="padding:8px;border-top:1px solid #f1f5f9">' +
         (ok
           ? '<span style="font-size:12px;color:#15803d">' + dtEscape(r.email) + '</span>'
@@ -537,7 +565,7 @@ function cemRender() {
   const first = ready[0];
   body.innerHTML =
     '<table style="width:100%;border-collapse:collapse">' +
-      '<thead><tr>' + CEM.cols.map(c => '<th style="text-align:left;padding:0 8px 8px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase">' + dtEscape(c) + '</th>').join('') +
+      '<thead><tr>' + dataCols.map(c => '<th style="text-align:left;padding:0 8px 8px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase">' + dtEscape(c) + '</th>').join('') +
         '<th style="text-align:left;padding:0 8px 8px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase">Email</th></tr></thead>' +
       '<tbody>' + rowsHtml + '</tbody>' +
     '</table>' +
@@ -552,6 +580,14 @@ function cemRender() {
 
   const btn = document.getElementById('cemSendBtn');
   if (btn) { btn.disabled = !ready.length; btn.textContent = ready.length ? 'Send to ' + ready.length : 'Send'; }
+  // A disabled button that says nothing is the reason someone pressed Send and
+  // thought the app was broken. When it cannot send, say why, beside it.
+  const why = document.getElementById('cemProgress');
+  if (why) {
+    why.textContent = ready.length ? ''
+      : CEM.rows.length ? 'No one can be reached yet — fill in the missing addresses above.'
+      : 'Paste the list above to begin.';
+  }
 }
 
 function cemFix(i, value) {
@@ -559,9 +595,11 @@ function cemFix(i, value) {
   CEM.rows[i].email = String(value || '').trim();
   const btn = document.getElementById('cemSendBtn');
   const ready = CEM.rows.filter(r => CE_EMAIL_RE.test(r.email)).length;
-  // Only the button and the count are touched: redrawing the table here would
-  // take the focus out of the box being typed in.
+  // Only the button, the count and the note are touched: redrawing the table
+  // here would take the focus out of the box being typed in.
   if (btn) { btn.disabled = !ready; btn.textContent = ready ? 'Send to ' + ready : 'Send'; }
+  const why = document.getElementById('cemProgress');
+  if (why) why.textContent = ready ? '' : 'No one can be reached yet — fill in the missing addresses above.';
 }
 
 async function cemSend() {
