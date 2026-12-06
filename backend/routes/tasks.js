@@ -313,7 +313,17 @@ app.post('/api/tasks', requireAuth, async (req, res) => {
       const selfAssigned = String(assignedBy) === String(targetUser);
       // A bulk "done" row is inserted completed, done at noon of its date (noon so the
       // date reads the same in IST and UTC), and already seen: it is a record, not news.
-      const [insD] = await db.query(`INSERT INTO delegation_tasks (description,assigned_to,assigned_by,due_date,due_time,status,priority,approval,remarks,client_id,project_id,url,awaiting_due_date,seen_at,completed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [desc, targetUser, assignedBy, effectiveDate, dueTime, bulkDone ? 'completed' : 'pending', priority||'low', approval||'no', remarks||'', enforcedClientId, projectId, url||null, doerWillSet ? 1 : 0, (selfAssigned || bulkDone) ? new Date() : null, bulkDone ? `${effectiveDate} 12:00:00` : null]);
+      //
+      // created_at is back-dated too, but ONLY on a bulk-done row. The "Given"
+      // date in the task list reads created_at, and a record of work done on the
+      // 5th that says it was given on the 6th reads as a task finished before it
+      // existed. Every other insert still leaves created_at out of the column
+      // list, so the column's own DEFAULT CURRENT_TIMESTAMP stamps it from the
+      // database clock -- passing a JS date there would hand the DB a time from
+      // whichever timezone the web server happens to be running in, which on
+      // Vercel is UTC and would shift every task by five and a half hours.
+      const bulkStamp = bulkDone ? `${effectiveDate} 12:00:00` : null;
+      const [insD] = await db.query(`INSERT INTO delegation_tasks (description,assigned_to,assigned_by,due_date,due_time,status,priority,approval,remarks,client_id,project_id,url,awaiting_due_date,seen_at,completed_at${bulkDone ? ',created_at' : ''}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?${bulkDone ? ',?' : ''})`, [desc, targetUser, assignedBy, effectiveDate, dueTime, bulkDone ? 'completed' : 'pending', priority||'low', approval||'no', remarks||'', enforcedClientId, projectId, url||null, doerWillSet ? 1 : 0, (selfAssigned || bulkDone) ? new Date() : null, bulkStamp].concat(bulkDone ? [bulkStamp] : []));
       newTaskId = insD.insertId;
       if (bulkDone) logTaskActivity({ taskId: newTaskId, taskType: 'delegation', newStatus: 'completed',
         changedBy: req.session.userId, source: 'bulk-upload-done', note: `done on ${effectiveDate}` });
