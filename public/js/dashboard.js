@@ -48,12 +48,15 @@ function _dashCardsReact(patch) {
 
 // The action buttons are React (frontend/src/pages/DashBtns.jsx) when #dashBtns
 // carries data-react; the markup loadDashboard wrote is the fallback. View:
-// { checklist, delegate, transfer, manpur: url | null } — the last comes from
+// { checklist, delegate, manpur: url | null } — the last comes from
 // core.js renderManpurTasksBtn.
 // AI Dashboard, Holidays and BA Credentials were in this set until 2026-12-07;
-// they are sidebar entries now (app.html), reachable from every page.
+// they are sidebar entries now (app.html), reachable from every page. Transfer
+// went the same day: All Tasks already carries a 🔀 Transfer button
+// (#transferModeBtn, TasksButtons.jsx) opening the very same modal, so this was
+// a second door to one room.
 let DASH_BTNS_REACT = null, _dashBtnsWanted = false;
-const _dashBtnsView = { checklist: false, delegate: false, transfer: false, manpur: null };
+const _dashBtnsView = { checklist: false, delegate: false, manpur: null };
 function dashBtnsSetReact(fn) { DASH_BTNS_REACT = fn; if (fn && _dashBtnsWanted) { _dashBtnsWanted = false; fn({ ..._dashBtnsView }); } }
 function _dashBtnsReact(patch) {
   const root = document.getElementById('dashBtns');
@@ -243,13 +246,12 @@ async function loadDashboard(light = false) {
   // (#nav-ai-dashboard, #nav-holidays). Holidays kept its admin-only test, now
   // in core.js beside the other nav rules.
   if (!_dashBtnsReact({ checklist: canDo('create_checklist'), delegate: canDo('create_task'),
-                        transfer: canDo('transfer_task'), manpur: null })) {
+                        manpur: null })) {
     const btns = [];
     // dash-btn-quiet: css/amber.css draws these as outline buttons, leaving
     // Delegate the one filled button.
     if (canDo('create_checklist')) btns.push(`<button class="btn btn-green dash-btn-quiet" onclick="openChecklist()">+ Checklist</button>`);
     if (canDo('create_task'))      btns.push(`<button class="btn btn-primary" onclick="openDelegate()">+ Delegate</button>`);
-    if (canDo('transfer_task'))    btns.push(`<button class="btn dash-btn-quiet" style="background:#7c3aed;color:#fff" onclick="openNewTransferModal()"><span class="amb-hide">🔀 </span><svg class="amb-only amb-btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/></svg>Transfer</button>`);
     const db2 = document.getElementById('dashBtns');
     if (db2) db2.innerHTML = btns.join('');
   }
