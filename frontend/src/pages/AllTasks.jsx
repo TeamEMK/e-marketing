@@ -94,7 +94,11 @@ function TaskRow({ t, tasksType, isAdmin, showClientCol }) {
   const isWaiting = t.waiting_approval == 1;
   const isChecklist = tasksType === 'checklist';
   // Client Tasks are delegation rows under the hood.
-  const editType = (isDelegateByMe || tasksType === 'clienttasks') ? 'delegation' : tasksType;
+  // "Delegate by Me" now carries both tables, so a row's buttons must follow
+  // the ROW's type, not the tab's -- deleting a checklist as a delegation
+  // would look for it in the wrong table and silently find nothing.
+  const editType = isDelegateByMe ? (t.type || 'delegation')
+                 : tasksType === 'clienttasks' ? 'delegation' : tasksType;
   // A checklist you set for someone else is yours to manage, the same as a
   // delegation you gave. This test named only the delegation tabs, so on the
   // Checklist tab the assigner saw neither Edit nor Delete -- while the server

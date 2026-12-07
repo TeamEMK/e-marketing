@@ -138,7 +138,24 @@ async function loadAllTasks() {
   const rangeParam = (dateFromVal || dateToVal)
     ? `${dateFromVal ? `&from=${dateFromVal}` : ''}${dateToVal ? `&to=${dateToVal}` : ''}`
     : '';
-  const data = await api(`/api/tasks?type=${fetchType}${mineParam}${rangeParam}`);
+  // "Delegate by Me" means everything I handed to someone else, and that has to
+  // include recurring checklists: their own author could not see them anywhere
+  // in the app, so a daily series set for a colleague could only be stopped by
+  // an admin. /api/tasks answers for one table at a time, so this is two calls
+  // merged; every row already carries its own `type`, which the Action buttons
+  // read. Checklists are still capped at today + 30 days by the server, so a
+  // long-running series does not bury the delegations.
+  let data;
+  if (tasksType === 'delegatebyme') {
+    const [del, chk] = await Promise.all([
+      api(`/api/tasks?type=delegation&mine=1${rangeParam}`),
+      api(`/api/tasks?type=checklist&mine=1${rangeParam}`),
+    ]);
+    const flat = r => (r && r.grouped) ? r.grouped.reduce((a, g) => a.concat(g.tasks || []), []) : ((r && r.tasks) || []);
+    data = { tasks: flat(del).concat(flat(chk)) };
+  } else {
+    data = await api(`/api/tasks?type=${fetchType}${mineParam}${rangeParam}`);
+  }
   if (seq !== _allTasksSeq) return;
 
   // Flatten all tasks — admin, HOD and PC get grouped response
@@ -436,7 +453,11 @@ function _buildTaskRowHtml(t, ctx) {
   const isChecklist = tasksType === 'checklist';
   // Client Tasks are delegation rows under the hood — edit/status calls must
   // target the 'delegation' table, not the synthetic 'clienttasks' tab name.
-  const editType = (isDelegateByMe || tasksType === 'clienttasks') ? 'delegation' : tasksType;
+  // "Delegate by Me" now carries both tables, so a row's buttons must follow
+  // the ROW's type, not the tab's -- deleting a checklist as a delegation
+  // would look for it in the wrong table and silently find nothing.
+  const editType = isDelegateByMe ? (t.type || 'delegation')
+                 : tasksType === 'clienttasks' ? 'delegation' : tasksType;
   if (isClickable) window._taskDetailMap[t.id] = t;
 
   // A checklist you set for someone else is yours to manage, the same as a

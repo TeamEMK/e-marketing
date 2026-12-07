@@ -125,15 +125,15 @@ app.get('/api/tasks', requireAuth, async (req, res) => {
       // delete it -- canModifyTask accepts the assigner -- it was only the
       // list that never showed it to them.
       //
-      // Delegation is deliberately left alone: it has its own "Delegate by Me"
-      // tab, and widening this branch would show each of those rows twice.
-      if ((type || 'delegation') === 'checklist') {
-        where += ' AND (t.assigned_to = ? OR (t.assigned_by = ? AND t.assigned_to <> t.assigned_by))';
-        params.push(uid, uid);
-      } else {
-        where += ' AND t.assigned_to = ?';
-        params.push(uid);
-      }
+      // Checklists you set for someone else are NOT folded in here. They were,
+      // briefly, and it turned the Checklist tab from "what I have to do" into
+      // "what I have to do, plus everything I handed out" -- one person had 453
+      // future rows of other people's work land in their own list. They belong
+      // under "Delegate by Me", which already means "things I gave", and that
+      // tab reaches them through the isMine branch above (`mine=1`), which does
+      // not care which table it is reading.
+      where += ' AND t.assigned_to = ?';
+      params.push(uid);
     }
 
     // A client login as the DOER is what separates the two worlds: those tasks
