@@ -12340,7 +12340,7 @@ async function zoomAccessToken() {
 // password are for the copied invitation — or null when Zoom is not set up or
 // the call fails; the meeting is still saved, only without a link.
 // recurring: one "no fixed time" Zoom meeting whose link works on every date.
-async function createZoomMeetingLink({ title, agenda, dateStr, startTime, endTime, recurring = false }) {
+async function createZoomMeetingLink({ title, agenda, dateStr, startTime, endTime, recurring = false, hostEmail = null }) {
   if (!zoomConfigured()) return null;
   try {
     const toMin = t => { const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); };
@@ -12352,16 +12352,36 @@ async function createZoomMeetingLink({ title, agenda, dateStr, startTime, endTim
       agenda: String(agenda || '').slice(0, 2000),
       settings: { join_before_host: true, waiting_room: false },
     };
-    const send = async () => fetch(`${ZOOM_API_URL}/users/me/meetings`, {
+    // WHOSE meeting it is. Zoom makes the meeting on whichever user the path
+    // names, and that user is the host -- the one who can start it, admit
+    // people and end it. This used to be "me", the account that owns the
+    // Server-to-Server app, so every meeting belonged to that one person no
+    // matter who scheduled it.
+    //
+    // The app's admin scope (meeting:write:meeting:admin) is what lets it
+    // create on someone else's behalf, and it reaches only users on the SAME
+    // Zoom account. Someone who is not on it -- a new joiner nobody added to
+    // Zoom yet -- falls back to "me" below: a meeting with the wrong host is
+    // still a meeting, a meeting that was never created is not.
+    const send = async who => fetch(`${ZOOM_API_URL}/users/${who}/meetings`, {
       method: 'POST', signal: AbortSignal.timeout(15000),
       headers: { Authorization: `Bearer ${await zoomAccessToken()}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    let r = await send();
-    if (r.status === 401) { _zoomToken = null; r = await send(); }   // token revoked early
+    let who = hostEmail ? encodeURIComponent(hostEmail) : 'me';
+    let r = await send(who);
+    if (r.status === 401) { _zoomToken = null; r = await send(who); }   // token revoked early
+    // 404 is Zoom saying it has no such user; 400 covers the "user does not
+    // belong to this account" shapes. Either way, try the app's own account
+    // rather than leaving the organiser with no link at all.
+    if (hostEmail && who !== 'me' && (r.status === 404 || r.status === 400)) {
+      console.warn(`  ⚠️ Zoom has no user ${hostEmail} on this account — hosting on the app's own account instead`);
+      who = 'me';
+      r = await send(who);
+    }
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.join_url) throw new Error(`create ${r.status}: ${j.message || 'no join_url'}`);
-    console.log(`  🎥 Zoom meeting created (${j.id}) for "${body.topic}"`);
+    console.log(`  🎥 Zoom meeting created (${j.id}) for "${body.topic}" — host: ${who === 'me' ? "the app's own account" : hostEmail}`);
     return { join_url: j.join_url, id: String(j.id || ''), password: String(j.password || '') };
   } catch (err) {
     console.error('  ⚠️ Zoom meeting create failed:', err.message);
