@@ -215,14 +215,28 @@ function toggleAmberDark() {
     if (typeof loadDashboardPerfCharts === 'function') loadDashboardPerfCharts();
   }
 }
+// Where the switch belongs: at the foot of the sidebar, beside Logout.
+//
+// On a phone it stays in the top bar, because mobile.css hides the sidebar
+// outright (display:none, the bottom tab bar takes its place) -- put the switch
+// only in the sidebar and a phone loses dark mode altogether.
+function amberModeBtnHome() {
+  const narrow = window.matchMedia('(max-width:768px)').matches;
+  return document.querySelector(narrow ? '.topbar' : '.sidebar-bottom');
+}
 function amberSyncModeBtn() {
-  const bar = document.querySelector('.topbar');
+  const home = amberModeBtnHome();
   let b = document.getElementById('ambModeBtn');
-  if (!b && bar) {
+  if (!b && home) {
     b = document.createElement('button');
     b.type = 'button'; b.id = 'ambModeBtn'; b.className = 'amb-mode-btn';
     b.onclick = toggleAmberDark;
-    bar.insertBefore(b, document.getElementById('ntBellWrap'));
+  }
+  // Crossing the phone breakpoint changes where it belongs: move the one that
+  // exists rather than leave a second copy behind in the old place.
+  if (b && home && b.parentElement !== home) {
+    if (home.classList.contains('topbar')) home.insertBefore(b, document.getElementById('ntBellWrap'));
+    else home.appendChild(b);
   }
   if (b) {
     const dark = amberIsDark();
@@ -232,3 +246,5 @@ function amberSyncModeBtn() {
   }
 }
 amberSyncModeBtn();
+// Crossing the phone breakpoint changes which home is the right one.
+addEventListener('resize', amberSyncModeBtn);

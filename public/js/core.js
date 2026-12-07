@@ -192,26 +192,14 @@ function renderManpurTasksBtn() {
        onclick="window.open('${MANPUR_TASKS_URL}','_blank','noopener')">⛽ Manpur Tasks</button>`);
 }
 
-// "BA Credentials" (Business Automation) — opens the EMK Credentials page in the
-// same window (emk-creds.js). /api/me sets ME.canSeeEmkCredentials only for
-// the user ids in BA_CREDENTIALS_VIEWER_IDS (server.js); everyone else gets
-// no button. Same repaint rule as the Manpur button, since loadDashboard()
-// rewrites #dashBtns.
-function renderBaCredentialsBtn() {
-  const wrap = document.getElementById('dashBtns');
-  if (!wrap || !(ME && ME.canSeeEmkCredentials)) return;
-  if (typeof _dashBtnsReact === 'function' && _dashBtnsReact({ ba: true })) return;
-  if (document.getElementById('baCredentialsBtn')) return;
-  const b = document.createElement('button');
-  b.id = 'baCredentialsBtn';
-  b.type = 'button';
-  b.className = 'btn';
-  b.title = 'Client credentials, from the EMK Client Credentials sheet';
-  b.style.cssText = 'background:#0f766e;color:#fff';
-  b.textContent = '🔐 BA Credentials';
-  b.onclick = () => navigate('emkcreds');
-  wrap.insertAdjacentElement('afterbegin', b);
-}
+// "BA Credentials" (Business Automation) is no longer a dashboard button. It
+// became the sidebar entry #nav-ba-creds on 2026-12-07, so it can be reached
+// from any page instead of only the dashboard. The access test did not change:
+// /api/me sets ME.canSeeEmkCredentials from BA_CREDENTIALS_VIEWER_IDS
+// (server.js), and that one flag still decides, a few lines below in the nav
+// visibility block. renderBaCredentialsBtn() and its two callers are gone with
+// the button; there is no repaint problem to solve any more, because
+// loadDashboard() rewriting #dashBtns can no longer wipe it.
 
 let dashType = 'all';
 let tasksType = 'delegation';
@@ -445,6 +433,16 @@ async function init() {
     // wrong one. Every endpoint behind this page is requireAdmin anyway.
     const drNav = document.getElementById('nav-dailyreports');
     if (drNav) drNav.style.display = (ME.role === 'admin' && canSee('dailyreports')) ? 'flex' : 'none';
+    // BA Credentials nav — ME.canSeeEmkCredentials is set by /api/me from
+    // BA_CREDENTIALS_VIEWER_IDS and cannot be granted through Access Control,
+    // so this one flag is the whole rule, exactly as for the old button.
+    const baNav = document.getElementById('nav-ba-creds');
+    if (baNav) baNav.style.display = (ME && ME.canSeeEmkCredentials) ? 'flex' : 'none';
+    // Holidays nav — opens the holiday modal rather than a page, so there is no
+    // canSee() entry for it. Admin only, matching the top-bar button it replaced
+    // (dashboard.js passed holidays: ME.role === 'admin').
+    const holNav = document.getElementById('nav-holidays');
+    if (holNav) holNav.style.display = ME.role === 'admin' ? 'flex' : 'none';
     // Compose Email nav — admin only, not grantable (routes are requireAdmin).
     const ceNav = document.getElementById('nav-composemail');
     if (ceNav) ceNav.style.display = ME.role === 'admin' ? 'flex' : 'none';
@@ -479,7 +477,6 @@ async function init() {
     // Manpur Tasks button — painted here so it is on screen before the
     // dashboard stats finish loading, and still there if that call fails.
     renderManpurTasksBtn();
-    renderBaCredentialsBtn();
 
     // Action buttons driven by canDo()
     if (canDo('delete_task')) {

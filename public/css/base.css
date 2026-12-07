@@ -202,7 +202,14 @@ body{
 .su-name{font-size:12px;font-weight:600;color:#e2e8f0;}
 .su-role{font-size:11px;color:#94a3b8;}
 
-.sidebar-bottom{padding:10px 8px;overflow:hidden;}
+/* Logout and, beside it, the light/dark switch (amber-ui.js puts it here).
+   Logout keeps a fixed width rather than flexing: at 60px the sidebar is
+   clipped, not resized, so a flexible Logout would squeeze down to nothing
+   while the switch kept its 38px. Fixed widths let the switch clip off the
+   edge until the sidebar opens, the way every label in here already does. */
+.sidebar-bottom{padding:10px 8px;overflow:hidden;display:flex;align-items:center;gap:8px;}
+.sidebar-bottom .logout-btn{width:170px;flex:0 0 auto;}
+.sidebar-bottom .amb-mode-btn{flex:0 0 auto;}
 .logout-btn{
   display:flex;align-items:center;gap:10px;padding:10px 11px;
   border-radius:8px;cursor:pointer;font-size:13px;font-weight:500;

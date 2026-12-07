@@ -48,10 +48,12 @@ function _dashCardsReact(patch) {
 
 // The action buttons are React (frontend/src/pages/DashBtns.jsx) when #dashBtns
 // carries data-react; the markup loadDashboard wrote is the fallback. View:
-// { holidays, checklist, delegate, transfer, manpur: url | null, ba } — the last
-// two come from core.js renderManpurTasksBtn / renderBaCredentialsBtn.
+// { checklist, delegate, transfer, manpur: url | null } — the last comes from
+// core.js renderManpurTasksBtn.
+// AI Dashboard, Holidays and BA Credentials were in this set until 2026-12-07;
+// they are sidebar entries now (app.html), reachable from every page.
 let DASH_BTNS_REACT = null, _dashBtnsWanted = false;
-const _dashBtnsView = { holidays: false, checklist: false, delegate: false, transfer: false, manpur: null, ba: false };
+const _dashBtnsView = { checklist: false, delegate: false, transfer: false, manpur: null };
 function dashBtnsSetReact(fn) { DASH_BTNS_REACT = fn; if (fn && _dashBtnsWanted) { _dashBtnsWanted = false; fn({ ..._dashBtnsView }); } }
 function _dashBtnsReact(patch) {
   const root = document.getElementById('dashBtns');
@@ -234,17 +236,17 @@ async function loadDashboard(light = false) {
   // Outside the role gate: the permissions alone decide, so any employee
   // granted Delegate / Checklist / Transfer gets the button (the routes check
   // the same keys). Until now a plain user never saw them here.
-  // React (DashBtns.jsx) gets which ones show; the two person-specific buttons
-  // are wiped here as the innerHTML below wipes them, and put back just after.
+  // React (DashBtns.jsx) gets which ones show; the Manpur button is wiped here
+  // as the innerHTML below wipes it, and put back just after.
   _dashTabsReact({});   // mounts the type tabs (React) on the first load; no-op after
-  // ai: the AI Master Dashboard link (AI_DASHBOARD_URL), for everyone.
-  if (!_dashBtnsReact({ holidays: ME.role === 'admin', checklist: canDo('create_checklist'), delegate: canDo('create_task'),
-                        transfer: canDo('transfer_task'), manpur: null, ba: false, ai: AI_DASHBOARD_URL })) {
+  // AI Dashboard and Holidays left this row on 2026-12-07 for the sidebar
+  // (#nav-ai-dashboard, #nav-holidays). Holidays kept its admin-only test, now
+  // in core.js beside the other nav rules.
+  if (!_dashBtnsReact({ checklist: canDo('create_checklist'), delegate: canDo('create_task'),
+                        transfer: canDo('transfer_task'), manpur: null })) {
     const btns = [];
-    btns.push(`<button class="btn dash-btn-quiet" style="background:#0f172a;color:#fff" title="Opens the AI Master Dashboard in a new tab" onclick="window.open('${AI_DASHBOARD_URL}', '_blank', 'noopener')">🤖 AI Dashboard</button>`);
     // dash-btn-quiet: css/amber.css draws these as outline buttons, leaving
     // Delegate the one filled button.
-    if (ME.role === 'admin') btns.push(`<button class="btn btn-yellow dash-btn-quiet" onclick="openHoliday()"><span class="amb-hide">🗓 </span><svg class="amb-only amb-btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="3"/><path d="M8 2.5v4M16 2.5v4M3 10h18"/></svg>Holidays</button>`);
     if (canDo('create_checklist')) btns.push(`<button class="btn btn-green dash-btn-quiet" onclick="openChecklist()">+ Checklist</button>`);
     if (canDo('create_task'))      btns.push(`<button class="btn btn-primary" onclick="openDelegate()">+ Delegate</button>`);
     if (canDo('transfer_task'))    btns.push(`<button class="btn dash-btn-quiet" style="background:#7c3aed;color:#fff" onclick="openNewTransferModal()"><span class="amb-hide">🔀 </span><svg class="amb-only amb-btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/></svg>Transfer</button>`);
@@ -254,7 +256,6 @@ async function loadDashboard(light = false) {
   // Outside the role gate above: the one person it is shown to is matched by
   // name, not by role, and the innerHTML assignment just wiped the button.
   renderManpurTasksBtn();
-  renderBaCredentialsBtn();
 
   // Combine both types for the unified pending table
   const allTodayPending = [...(dDel.todayPending||[]), ...(dChl.todayPending||[])];
@@ -310,6 +311,9 @@ const BOTTOM_RANK_MIN_PEOPLE = 4;
 // The AI Master Dashboard (a separate app). Its button on the Dashboard is shown
 // to everyone and opens it in a new tab; the site itself is not behind our login.
 const AI_DASHBOARD_URL = 'https://ai-master-dashboard.vercel.app/';
+// Used by the sidebar's AI Dashboard entry (app.html) as well as the dashboard
+// button, so the URL is written once.
+function openAiDashboard() { window.open(AI_DASHBOARD_URL, '_blank', 'noopener'); }
 
 // Hod's "My Team" choice, remembered per browser.
 // Heads a team: the hod app role, or an admin whose org role is hod.

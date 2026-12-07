@@ -96,6 +96,15 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
       <span class="nav-label-text">My Portal</span>
     </div>
+    <!-- AI Master Dashboard. An outside site, opened in a new tab, so this is a
+         link and not a page: no navigate(), no #page- section. It used to be a
+         top-bar button that only existed on the dashboard, which meant leaving
+         whatever you were doing to reach it. Everyone sees it, as the button
+         did. openAiDashboard() lives in dashboard.js, beside the URL. -->
+    <div class="nav-item" id="nav-ai-dashboard" onclick="openAiDashboard()" title="Opens the AI Master Dashboard in a new tab">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" stroke-width="2"/><path stroke-linecap="round" stroke-width="2" d="M9.5 3v4M14.5 3v4M9.5 17v4M14.5 17v4M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4"/></svg>
+      <span class="nav-label-text">AI Dashboard</span>
+    </div>
 
     <div class="nav-group" data-group="work">
       <div class="nav-group-header" onclick="toggleNavGroup(this)">
@@ -154,6 +163,13 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
         <div class="nav-item" id="nav-leaves" onclick="navigate('leaves',this)">
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
           <span class="nav-label-text">Leave Tracker</span>
+        </div>
+        <!-- Holidays opens the holiday modal (openHoliday in tasks.js), it is not
+             a page. Admin only, as the top-bar button was: core.js sets the
+             display, so it stays hidden here. -->
+        <div class="nav-item" id="nav-holidays" style="display:none" onclick="openHoliday()">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 2.5v4M16 2.5v4M3 10h18M6 4.5h12a3 3 0 013 3V18a3 3 0 01-3 3H6a3 3 0 01-3-3V7.5a3 3 0 013-3z"/><path stroke-linecap="round" stroke-width="2" d="M8.5 14h.01M12 14h.01M15.5 14h.01M8.5 17.5h.01M12 17.5h.01"/></svg>
+          <span class="nav-label-text">Holidays</span>
         </div>
         <div class="nav-item" id="nav-compliance" style="display:none" onclick="navigate('compliance',this)">
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"/></svg>
@@ -214,6 +230,14 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
         <div class="nav-item" id="nav-dms" style="display:none" onclick="navigate('dms',this)">
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
           <span class="nav-label-text">DMS</span>
+        </div>
+        <!-- BA Credentials: the EMK Client Credentials sheet. Only the user ids in
+             BA_CREDENTIALS_VIEWER_IDS (server.js) get ME.canSeeEmkCredentials,
+             and core.js sets the display from it -- the same single test the
+             top-bar button used, so nobody new can see it. -->
+        <div class="nav-item" id="nav-ba-creds" style="display:none" onclick="navigate('emkcreds',this)" title="Client credentials, from the EMK Client Credentials sheet">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a4 4 0 11-3.3 6.3L9 16H7v2H5v2H2.5v-2.6l6.2-6.2A4 4 0 0115 7z"/><path stroke-linecap="round" stroke-width="2" d="M15.5 10.5h.01"/></svg>
+          <span class="nav-label-text">BA Credentials</span>
         </div>
       </div>
     </div>
