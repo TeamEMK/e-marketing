@@ -213,17 +213,27 @@ async function loadAllTasks() {
     }
   }
 
-  // Admin / PC: float own tasks to the top — latest due-date first within each bucket.
-  if (isAdmin || isPC || canDo('admin_tasks')) {
-    const myId = String(ME.id);
-    allTasks.sort((a, b) => {
+  // Latest due date first, for everyone.
+  //
+  // This sort used to run for admin / PC only, so they saw the newest work at
+  // the top while everybody else got the server's ORDER BY due_date ASC --
+  // page one of three opened on the oldest rows and the recent ones were two
+  // pages away. The server's order is left alone on purpose: core.js and
+  // daily.js read the same endpoint and ascending is what they want.
+  //
+  // Admin / PC keep their extra rule, their own tasks ahead of everyone
+  // else's, which is only meaningful on a list that holds other people's rows.
+  const myId = String(ME.id);
+  const floatsOwnTasks = isAdmin || isPC || canDo('admin_tasks');
+  allTasks.sort((a, b) => {
+    if (floatsOwnTasks) {
       const aMine = String(a.assigned_to) === myId ? 0 : 1;
       const bMine = String(b.assigned_to) === myId ? 0 : 1;
       if (aMine !== bMine) return aMine - bMine;
-      return (b.due_date || '').localeCompare(a.due_date || '');
-    });
-    allTasksData = allTasks;
-  }
+    }
+    return (b.due_date || '').localeCompare(a.due_date || '');
+  });
+  allTasksData = allTasks;
 
   renderTasksTable();
 }
