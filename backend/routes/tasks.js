@@ -113,9 +113,27 @@ app.get('/api/tasks', requireAuth, async (req, res) => {
       where += ` AND t.assigned_to IN (${ids.map(()=>'?').join(',')})`;
       params.push(...ids);
     } else {
-      // Regular user — only their own tasks
-      where += ' AND t.assigned_to = ?';
-      params.push(uid);
+      // Regular user — the tasks given to them, and for CHECKLISTS also the
+      // ones they set for someone else.
+      //
+      // A recurring checklist you create for a colleague used to vanish from
+      // your own screen the moment you created it: this branch asked only for
+      // assigned_to = me, and the "Delegate by Me" tab fetches delegation rows
+      // only (tasks.js forces fetchType to 'delegation'). So the person who
+      // started a daily series could not see it, let alone stop it, and every
+      // removal had to go through an admin. The server already allows them to
+      // delete it -- canModifyTask accepts the assigner -- it was only the
+      // list that never showed it to them.
+      //
+      // Delegation is deliberately left alone: it has its own "Delegate by Me"
+      // tab, and widening this branch would show each of those rows twice.
+      if ((type || 'delegation') === 'checklist') {
+        where += ' AND (t.assigned_to = ? OR (t.assigned_by = ? AND t.assigned_to <> t.assigned_by))';
+        params.push(uid, uid);
+      } else {
+        where += ' AND t.assigned_to = ?';
+        params.push(uid);
+      }
     }
 
     // A client login as the DOER is what separates the two worlds: those tasks

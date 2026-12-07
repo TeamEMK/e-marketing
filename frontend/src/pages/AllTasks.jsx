@@ -95,7 +95,14 @@ function TaskRow({ t, tasksType, isAdmin, showClientCol }) {
   const isChecklist = tasksType === 'checklist';
   // Client Tasks are delegation rows under the hood.
   const editType = (isDelegateByMe || tasksType === 'clienttasks') ? 'delegation' : tasksType;
-  const isMyDelegation = (tasksType === 'delegation' || isDelegateByMe || tasksType === 'clienttasks') && String(t.assigned_by) === String(ME.id);
+  // A checklist you set for someone else is yours to manage, the same as a
+  // delegation you gave. This test named only the delegation tabs, so on the
+  // Checklist tab the assigner saw neither Edit nor Delete -- while the server
+  // allows both: canModifyTask asks "are you admin, HOD, admin_tasks, or the
+  // assigner", and never which tab you are looking at. So the person who set a
+  // recurring checklist had to ask an admin to delete their own series. The
+  // doer still sees nothing, which is what the server says too.
+  const isMyDelegation = (tasksType === 'delegation' || tasksType === 'checklist' || isDelegateByMe || tasksType === 'clienttasks') && String(t.assigned_by) === String(ME.id);
   const canEditThis = (isAdmin || isDelegateByMe || isMyDelegation) && canDo('edit_task');
   const canDeleteThis = (isAdmin || isDelegateByMe || isMyDelegation) && canDo('delete_task');
   const canReopenThis = canDo('reopen_task');
