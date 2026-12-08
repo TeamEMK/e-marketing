@@ -161,7 +161,10 @@ function salRender(r) {
       <ul>${needs.map(i => `<li>${i.date ? salDay(i.date) + ' — ' : ''}${salEsc(i.reason)}${i.record && i.record.id ? ` <span class="sal-why">(request #${i.record.id})</span>` : ''}</li>`).join('')}</ul></div>`;
   }
 
-  html += `<div class="sal-actions"><button class="btn-secondary" onclick="salCopy()">📋 Copy this breakdown</button></div>`;
+  html += `<div class="sal-actions">
+    <button class="btn-secondary" onclick="salCopy()">📋 Copy this breakdown</button>
+    <button class="btn-primary" onclick="salPrintSlip()">⬇ Download salary slip (PDF)</button>
+  </div>`;
   html += `</div>`;
   out.innerHTML = html;
 }

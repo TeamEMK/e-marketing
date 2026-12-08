@@ -1805,7 +1805,42 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       #page-salary .sal-warn{margin-top:16px;font-size:13px;color:var(--ink);background:rgba(234,179,8,.12);border:1px solid rgba(234,179,8,.45);border-left-width:4px;border-radius:8px;padding:12px 14px;line-height:1.55}
       #page-salary .sal-warn strong{display:block;margin-bottom:4px}
       #page-salary .sal-warn ul{margin:6px 0 0;padding-left:20px}
-      #page-salary .sal-actions{display:flex;justify-content:flex-end;margin-top:18px}
+      #page-salary .sal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px;flex-wrap:wrap}
+
+      /* ── The salary slip ──────────────────────────────────────────────
+         Hidden on screen; the only thing left standing when printing, which
+         is how "Download PDF" works here: the browser's own print dialog
+         offers Save as PDF, so there is no PDF library on the page at all. */
+      #salSlip{display:none}
+      @media print{
+        body{background:#fff!important}
+        body > *{display:none!important}
+        #salSlip{display:block!important;position:static}
+        @page{size:A4;margin:14mm}
+      }
+      #salSlip .slip-page{font:12px/1.5 "Segoe UI",Arial,sans-serif;color:#111;max-width:180mm;margin:0 auto}
+      #salSlip .slip-hdr{width:100%;border-bottom:2px solid #1f4e78;padding-bottom:10px;margin-bottom:16px}
+      #salSlip .slip-hdr .logo{width:150px;vertical-align:top}
+      #salSlip .slip-hdr .logo img{width:140px;height:auto;display:block}
+      #salSlip .slip-hdr .co{text-align:right;font-size:11px;line-height:1.5;vertical-align:top}
+      #salSlip h1{font-size:17px;text-align:center;margin:0;letter-spacing:1.5px;text-transform:uppercase;color:#1f4e78}
+      #salSlip .period{text-align:center;font-size:12px;margin:3px 0 16px;color:#444}
+      #salSlip .slip-meta{width:100%;border-collapse:collapse;margin-bottom:16px}
+      #salSlip .slip-meta th,#salSlip .slip-meta td{border:1px solid #c9d2dd;padding:6px 9px;font-size:11.5px;text-align:left}
+      #salSlip .slip-meta th{background:#f1f5f9;font-weight:600;width:110px;white-space:nowrap}
+      #salSlip .slip-main{width:100%;border-collapse:collapse;margin-bottom:12px}
+      #salSlip .slip-main th,#salSlip .slip-main td{border:1px solid #c9d2dd;padding:6px 9px;font-size:11.5px}
+      #salSlip .slip-main thead th{background:#1f4e78;color:#fff;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.5px}
+      #salSlip .slip-main tfoot td{background:#f1f5f9;font-weight:700}
+      #salSlip .slip-main .a,#salSlip .slip-net .a{text-align:right;white-space:nowrap}
+      #salSlip .slip-main .n{display:block;font-size:10px;color:#667;margin-top:1px}
+      #salSlip .slip-main .none{color:#667;font-style:italic}
+      #salSlip .slip-main .pad td{height:21px;border-color:#c9d2dd}
+      #salSlip .slip-net{width:100%;border-collapse:collapse;margin-top:4px}
+      #salSlip .slip-net td{border:1.5px solid #1f4e78;padding:9px;font-size:14px;font-weight:800;background:#eef4fa}
+      #salSlip .slip-net .words td{font-size:11.5px;font-weight:600;font-style:italic;background:#fff;border-top:0}
+      #salSlip .slip-note{font-size:10.5px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;padding:7px 9px;margin-top:12px}
+      #salSlip .slip-foot{display:flex;justify-content:space-between;gap:14px;margin-top:26px;padding-top:9px;border-top:1px solid #c9d2dd;font-size:10px;color:#667}
       @media(max-width:768px){
         #page-salary .sal-f,#page-salary .sal-f select,#page-salary .sal-f input{width:100%;min-width:0}
         #page-salary .sal-net{text-align:left}
@@ -1860,6 +1895,9 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       #page-payroll td.pr-sum,#page-payroll td.pr-pay{text-align:center}
       #page-payroll .pr-good{color:#16a34a;font-weight:700}
       #page-payroll td.pr-money{text-align:right;white-space:nowrap}
+      /* The day count that produced a money figure, kept beside it so the
+         sheet still says how many even before a salary is typed. */
+      #page-payroll .pr-days{font-size:11px;color:var(--ink-soft);font-weight:600;margin-left:3px}
       #page-payroll .pr-sortable{cursor:pointer;user-select:none}
       #page-payroll .pr-sortable:hover{color:var(--accent)}
       #page-payroll .pr-sorted{color:var(--accent)}
@@ -4068,7 +4106,11 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
 <script src="/js/leave-policy.js?v=20261130a"></script>
 <script src="/js/compose-mail.js?v=20261205a"></script>
 <script src="/js/emk-creds.js?v=20261109a"></script>
-<script src="/js/salary.js?v=20261208a"></script>
+<!-- The salary slip lives outside the pages: printing hides every direct
+     child of <body> except this one. Filled by salPrintSlip(). -->
+<div id="salSlip" aria-hidden="true"></div>
+<script src="/js/salary.js?v=20261208b"></script>
+<script src="/js/salary-slip.js?v=20261208a"></script>
 <script src="/js/payroll.js?v=20261208a"></script>
 <script src="/js/portal.js?v=20261121a"></script>
 <script src="/js/payments.js?v=20261121a"></script>

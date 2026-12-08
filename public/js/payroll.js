@@ -184,6 +184,23 @@ const prAbsentCut = row => Math.round(prRate(row) * row.a * 100) / 100;
 const prHalfCut = row => Math.round(prRate(row) * (row.halfDayCutDays || 0) * 100) / 100;
 const prAdvance = row => prNum(PR_TYPED.advance[row.id]);
 
+// A money cell, with the day count that produced it kept beside it.
+//
+// ⚠️ Never print a rupee figure worked out from a salary nobody has typed: the
+// rate is then 0, and "0.00" reads as "earned nothing" when it really means
+// "no salary entered yet". Show the days instead until there is a salary —
+// which also puts the counts back on screen, since moving overtime, absent and
+// half day into money columns took the day numbers off the sheet entirely.
+//
+// Shared by the full redraw and by the per-row refresh after a keystroke, so
+// the two cannot render the same cell differently.
+function prMoneyCell(amount, days, cls, unit) {
+  if (!days) return '<span class="pr-dim">—</span>';
+  const d = `<span class="pr-days">${days}${unit}</span>`;
+  if (!amount) return d;                      // days known, no salary to price them with
+  return `<span class="${cls}">${prRs(amount)}</span> ${d}`;
+}
+
 function prCtc(row) {
   const basic = prNum(PR_TYPED.basic[row.id]);
   const extra = prExtra(row);
@@ -283,7 +300,7 @@ function prRender() {
     const hl = row.hl ? `<span class="pr-hl" title="Half a day's pay each — counted as a present day in P, then half taken off">${row.hl}</span>` : '0';
     // Keyed by person, not by position: once rows can be filtered and sorted,
     // the row a typed cell belongs to can no longer be found by its index.
-    const money = (v, cls) => v ? `<span class="${cls}">${prRs(v)}</span>` : '<span class="pr-dim">—</span>';
+    const money = prMoneyCell;
     return `<tr data-id="${row.id}">
       <td class="pr-name">${prEsc(row.name)}${flag}<span class="pr-dept">${prEsc(row.department)}</span></td>
 
@@ -297,10 +314,11 @@ function prRender() {
       <td class="pr-c pr-pay">${cell('payable', row, prPayable(row), '62px')}</td>
 
       <td class="pr-c">${cell('basic', row, PR_TYPED.basic[row.id], '92px')}</td>
-      <td class="pr-c pr-money">${money(prEarned(row), '')}</td>
-      <td class="pr-c pr-money" title="${row.cw} day(s) of approved extra working">${row.cw ? `<span class="pr-good">${prRs(prOvertime(row))}</span>` : '<span class="pr-dim">—</span>'}</td>
-      <td class="pr-c pr-money" title="${row.a} absent day(s)">${money(prAbsentCut(row), 'pr-bad')}</td>
-      <td class="pr-c pr-money" title="${row.hl} half day(s), half a day's pay each">${money(prHalfCut(row), 'pr-bad')}</td>
+      <td class="pr-c pr-money" title="Basic ÷ ${r.daysInMonth} × ${prPayable(row)} payable days">${
+        prEarned(row) ? prRs(prEarned(row)) : '<span class="pr-dim">—</span>'}</td>
+      <td class="pr-c pr-money" title="${row.cw} day(s) of approved extra working">${money(prOvertime(row), row.cw, 'pr-good', 'd')}</td>
+      <td class="pr-c pr-money" title="${row.a} absent day(s), a full day's pay each">${money(prAbsentCut(row), row.a, 'pr-bad', 'd')}</td>
+      <td class="pr-c pr-money" title="${row.hl} half day(s), half a day's pay each">${money(prHalfCut(row), row.hl, 'pr-bad', ' HL')}</td>
       <td class="pr-c">${cell('advance', row, PR_TYPED.advance[row.id], '84px')}</td>
       <td class="pr-c">${cell('extra', row, PR_TYPED.extra[row.id], '84px')}</td>
       <td class="pr-c pr-reason">${reasonCell(row)}</td>
@@ -463,6 +481,19 @@ function prType(kind, id, value) {
       }
       prShowMissing();
     }
+    // Every money cell is the per-day rate times a day count, so typing a
+    // salary — or anything that moves payable days — changes all of them, not
+    // just the total. They used to be left stale until the next full redraw,
+    // which showed a salary against an empty Earned column.
+    const cells = tr.querySelectorAll('td.pr-money');
+    if (cells.length === 4) {
+      cells[0].innerHTML = prEarned(row) ? prRs(prEarned(row)) : '<span class="pr-dim">—</span>';
+      cells[1].innerHTML = prMoneyCell(prOvertime(row), row.cw, 'pr-good', 'd');
+      cells[2].innerHTML = prMoneyCell(prAbsentCut(row), row.a, 'pr-bad', 'd');
+      cells[3].innerHTML = prMoneyCell(prHalfCut(row), row.hl, 'pr-bad', ' HL');
+    }
+    const sum = tr.querySelector('td.pr-sum');
+    if (sum) sum.textContent = prTotalDays(row);
     const ctc = tr.querySelector('.pr-ctc');
     if (ctc) ctc.innerHTML = prCtc(row) ? prRs(prCtc(row)) : '<span class="pr-dim">—</span>';
   }
