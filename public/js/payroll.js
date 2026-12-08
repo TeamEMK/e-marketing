@@ -63,6 +63,23 @@ async function prLoad() {
   prRender();
 }
 
+// P (days present) = days in the month − WO − PL − A.
+//
+// The ERP cannot measure this: the biometric punches are not mapped to users
+// and seven people never punch. But it does not have to be measured — it is
+// whatever is left of the month once the week offs and the days off are taken
+// out, and every one of those IS known. A WFH day stays inside P, because the
+// person worked; a half day stays inside P too, because they were there, and
+// the half comes off in the payable line instead.
+//
+// This is a default, not a decision: type over the cell and the typed value
+// wins from then on. Left alone, it follows WO as it is edited.
+function prP(row) {
+  if (PR_TYPED.p[row.id] != null && PR_TYPED.p[row.id] !== '') return prNum(PR_TYPED.p[row.id]);
+  const wo = prNum(PR_TYPED.wo[row.id]);
+  return Math.max(0, Math.round((PR_DATA.daysInMonth - wo - row.pl - row.a) * 100) / 100);
+}
+
 // PAYABLE DAYS = P + PL + WO + CW − half a day for each HL.
 //
 // The P + PL + WO + CW part reproduces the accountant's sheet exactly (its five
@@ -79,9 +96,8 @@ async function prLoad() {
 // can be typed over.
 function prPayable(row) {
   if (PR_TYPED.payable[row.id] != null) return PR_TYPED.payable[row.id];
-  const p = prNum(PR_TYPED.p[row.id]);
   const wo = prNum(PR_TYPED.wo[row.id]);
-  return Math.round((p + row.pl + wo + row.cw - row.hl * 0.5) * 100) / 100;
+  return Math.round((prP(row) + row.pl + wo + row.cw - row.hl * 0.5) * 100) / 100;
 }
 function prCtc(row) {
   const basic = prNum(PR_TYPED.basic[row.id]);
@@ -103,7 +119,7 @@ function prRender() {
     const hl = row.hl ? `<span class="pr-hl" title="Half a day's pay each — counted as a present day in P, then half taken off">${row.hl}</span>` : '0';
     return `<tr>
       <td class="pr-name">${prEsc(row.name)}${flag}<span class="pr-dept">${prEsc(row.department)}</span></td>
-      <td class="pr-c">${cell('p', row, PR_TYPED.p[row.id], '52px')}</td>
+      <td class="pr-c">${cell('p', row, prP(row), '52px')}</td>
       <td class="pr-c">${row.pl}</td>
       <td class="pr-c${row.a ? ' pr-bad' : ''}">${row.a}</td>
       <td class="pr-c">${hl}</td>
@@ -127,7 +143,7 @@ function prRender() {
         <div class="pr-note">
           Week off = every Sunday plus the last Saturday (${r.weekOff.sundays.length} + 1).
           PL, A, HL, WFH and CW come from approved leave records.
-          <strong>P</strong> and <strong>Basic Salary</strong> are yours to type — the ERP has neither.
+          <strong>P</strong> is worked out as days in month − WO − PL − A; type over it to change it. <strong>Basic Salary</strong> is yours to fill.
         </div>
       </div>
       <div class="pr-total">
@@ -138,7 +154,7 @@ function prRender() {
 
     <div class="pr-scroll"><table class="pr-tbl">
       <thead><tr>
-        <th>Employee Name</th><th title="Present — type it in">P</th>
+        <th>Employee Name</th><th title="Days present = days in month − WO − PL − A. Type over it to change it.">P</th>
         <th title="Paid leave taken">PL</th><th title="Absent — full-day leave beyond the free one">A</th>
         <th title="Half day leave">HL</th><th title="Work from home days">WFH</th>
         <th title="Week off — Sundays plus the last Saturday">WO</th>
@@ -150,11 +166,14 @@ function prRender() {
     </table></div>
 
     <div class="pr-note" style="margin-top:12px">
-      <strong>Payable days = P + PL + WO + CW − half a day for each HL.</strong>
-      A is not added — an absent day is the one that is not paid. Each half day
-      costs half a day's pay, so count a <em>half-day as a day present</em> in P,
-      or the half comes off twice. WFH is shown but neither added nor deducted,
-      because that rule has not been settled. Type over any payable cell to override it.
+      <strong>P = ${r.daysInMonth} − WO − PL − A.</strong> Whatever is left of the month
+      once the week offs and the days off come out. A WFH day stays in P — the person
+      worked — and so does a half day, because they were there; the half comes off below.
+      <br><strong>Payable days = P + PL + WO + CW − half a day for each HL.</strong>
+      Someone who took nothing lands on ${r.daysInMonth}, a full month. A is not
+      added back — an absent day is the one that is not paid. WFH is shown but neither
+      added nor deducted, because that rule has not been settled.
+      Every P, WO and payable cell can be typed over.
       Monthly CTC = Basic ÷ ${r.daysInMonth} × payable days.
       Basic salaries stay in this browser only — they are never sent to the server.
     </div>
@@ -176,6 +195,11 @@ function prType(kind, id, value) {
 
   const tr = document.querySelectorAll('#prResult .pr-tbl tbody tr')[PR_DATA.rows.indexOf(row)];
   if (tr) {
+    // P follows the week offs while nobody has typed over it.
+    if (kind === 'wo' && (PR_TYPED.p[id] == null || PR_TYPED.p[id] === '')) {
+      const pc = tr.querySelector('td:nth-child(2) .pr-in');
+      if (pc) pc.value = prP(row);
+    }
     if (kind !== 'payable') {
       const pay = tr.querySelector('.pr-pay .pr-in');
       if (pay && PR_TYPED.payable[id] == null) pay.value = prPayable(row);
@@ -204,7 +228,7 @@ function prExport() {
   const lines = [['Employee Name', 'Department', 'P', 'PL', 'A', 'HL', 'WFH', 'WO', 'CW',
                   'PAYABLE DAYS', 'Basic Salary', 'Monthly CTC'].join(',')];
   for (const row of r.rows) {
-    lines.push([row.name, row.department, prNum(PR_TYPED.p[row.id]), row.pl, row.a, row.hl,
+    lines.push([row.name, row.department, prP(row), row.pl, row.a, row.hl,
       row.wfh, prNum(PR_TYPED.wo[row.id]), row.cw, prPayable(row),
       prNum(PR_TYPED.basic[row.id]) || '', prCtc(row) || ''].map(q).join(','));
   }
