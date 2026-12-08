@@ -13,7 +13,7 @@
 // ══════════════════════════════════════════════════════
 
 let PR_DATA = null;                  // the last /register response
-let PR_TYPED = { p: {}, wo: {}, basic: {}, payable: {} };   // what was typed over it
+let PR_TYPED = { p: {}, wo: {}, basic: {}, payable: {}, extra: {}, reason: {} };  // what was typed over it
 
 const prEsc = s => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -33,6 +33,32 @@ function prLoadSalaries() {
 }
 function prSaveSalaries() {
   try { localStorage.setItem(PR_SALARY_KEY, JSON.stringify(PR_TYPED.basic)); } catch {}
+}
+
+// Extra pay is kept per MONTH, not per person: a bonus paid in November must
+// not reappear in December the way a salary carries over. Same browser-only
+// rule as the salaries — none of it is sent to the server.
+const PR_EXTRA_KEY = 'payrollExtraPay';
+function prAllExtra() {
+  try { return JSON.parse(localStorage.getItem(PR_EXTRA_KEY) || '{}') || {}; } catch { return {}; }
+}
+function prLoadExtra(month) {
+  const m = prAllExtra()[month] || {};
+  const extra = {}, reason = {};
+  for (const id of Object.keys(m)) { extra[id] = m[id].amount; reason[id] = m[id].reason; }
+  return { extra, reason };
+}
+function prSaveExtra() {
+  try {
+    const all = prAllExtra();
+    const m = {};
+    for (const id of Object.keys(PR_TYPED.extra)) {
+      const amount = PR_TYPED.extra[id], reason = PR_TYPED.reason[id];
+      if (prNum(amount) > 0 || String(reason || '').trim()) m[id] = { amount, reason };
+    }
+    if (Object.keys(m).length) all[PR_DATA.month] = m; else delete all[PR_DATA.month];
+    localStorage.setItem(PR_EXTRA_KEY, JSON.stringify(all));
+  } catch {}
 }
 
 async function loadPayrollPage() {
@@ -58,7 +84,9 @@ async function prLoad() {
   PR_DATA = r;
   // Week off starts at the calendar's answer, P at blank, salary at whatever
   // was typed for that person last time.
-  PR_TYPED = { p: {}, wo: {}, basic: prLoadSalaries(), payable: {} };
+  const kept = prLoadExtra(r.month);
+  PR_TYPED = { p: {}, wo: {}, basic: prLoadSalaries(), payable: {},
+               extra: kept.extra, reason: kept.reason };
   for (const row of r.rows) PR_TYPED.wo[row.id] = r.weekOff.total;
   prRender();
 }
@@ -112,11 +140,84 @@ function prPayable(row) {
   return Math.round((prP(row) + row.pl + wo + row.cw
     + (row.bonusDays || 0) - (row.wfhCutDays || 0) - row.hl * 0.5) * 100) / 100;
 }
+// Extra pay is a flat amount on top of the earned salary — a bonus, an
+// incentive, an arrear. It is NOT per-day and is not touched by payable days.
+const prExtra = row => prNum(PR_TYPED.extra[row.id]);
+const prReason = row => String(PR_TYPED.reason[row.id] || '').trim();
+// Money leaving the company with no reason written against it is the one thing
+// this page must not let through quietly.
+const prNeedsReason = row => prExtra(row) > 0 && !prReason(row);
+
 function prCtc(row) {
   const basic = prNum(PR_TYPED.basic[row.id]);
-  if (!basic) return 0;
-  return Math.round((basic / PR_DATA.daysInMonth) * prPayable(row) * 100) / 100;
+  const extra = prExtra(row);
+  if (!basic && !extra) return 0;
+  return Math.round(((basic / PR_DATA.daysInMonth) * prPayable(row) + extra) * 100) / 100;
 }
+
+// ── Filtering and sorting ────────────────────────────────────────────────
+// Forty-five rows and thirteen columns is more than anyone scans by eye, so
+// the sheet can be narrowed and reordered. Neither touches the data: typed
+// values are keyed by person, not by position, and the figures a row shows do
+// not depend on which other rows are on screen.
+let PR_FILTER = { q: '', dept: '', show: 'all' };
+let PR_SORT = { col: '', dir: 1 };
+
+const PR_SHOW = {
+  all: ['Everyone', () => true],
+  movers: ['Only rows with leave, WFH or CW', r => r.pl || r.a || r.hl || r.wfh || r.cw],
+  deductions: ['Only rows losing pay', r => r.a || r.hl || r.wfhCutDays],
+  filled: ['Only rows with a salary', r => prNum(PR_TYPED.basic[r.id]) > 0 || prExtra(r) > 0],
+  blank: ['Only rows with no salary yet', r => !prNum(PR_TYPED.basic[r.id]) && !prExtra(r)],
+  extra: ['Only rows with extra pay', r => prExtra(r) > 0],
+  noreason: ['Only extra pay with no reason', prNeedsReason],
+};
+
+// What each sortable column holds, so sorting reads the SHOWN value rather
+// than the raw record — a typed P or payable must sort by what is on screen.
+const PR_COL = {
+  name: r => r.name.toLowerCase(), dept: r => (r.department || '').toLowerCase(),
+  p: prP, pl: r => r.pl, a: r => r.a, hl: r => r.hl, wfh: r => r.wfh,
+  wo: r => prNum(PR_TYPED.wo[r.id]), cw: r => r.cw,
+  payable: prPayable, basic: r => prNum(PR_TYPED.basic[r.id]),
+  extra: prExtra, ctc: prCtc,
+};
+
+function prVisible() {
+  const q = PR_FILTER.q.trim().toLowerCase();
+  const pass = PR_SHOW[PR_FILTER.show] ? PR_SHOW[PR_FILTER.show][1] : () => true;
+  let rows = PR_DATA.rows.filter(r =>
+    (!q || r.name.toLowerCase().includes(q) || (r.department || '').toLowerCase().includes(q)) &&
+    (!PR_FILTER.dept || r.department === PR_FILTER.dept) &&
+    pass(r));
+  if (PR_SORT.col && PR_COL[PR_SORT.col]) {
+    const get = PR_COL[PR_SORT.col];
+    rows = rows.slice().sort((a, b) => {
+      const x = get(a), y = get(b);
+      if (x === y) return a.name.localeCompare(b.name);     // a stable, readable tie-break
+      return (typeof x === 'string' ? x.localeCompare(y) : x - y) * PR_SORT.dir;
+    });
+  }
+  return rows;
+}
+
+// prRender replaces the whole block, so the search box would lose focus after
+// every single keystroke. Put the caret back where it was.
+function prSetFilter(what, value) {
+  const box = document.getElementById('prQ');
+  const at = box && document.activeElement === box ? box.selectionStart : null;
+  PR_FILTER[what] = value;
+  prRender();
+  if (at != null) {
+    const again = document.getElementById('prQ');
+    if (again) { again.focus(); again.setSelectionRange(at, at); }
+  }
+}
+function prSort(col) {
+  PR_SORT = PR_SORT.col === col ? { col, dir: -PR_SORT.dir } : { col, dir: 1 };
+  prRender();
+}
+function prClearFilter() { PR_FILTER = { q: '', dept: '', show: 'all' }; prRender(); }
 
 function prRender() {
   const r = PR_DATA;
@@ -126,11 +227,22 @@ function prRender() {
     `<input class="pr-in" style="width:${width}" value="${value == null ? '' : prEsc(value)}"
        oninput="prType('${kind}',${row.id},this.value)" onfocus="this.select()">`;
 
-  const body = r.rows.map(row => {
+  // The reason box only matters once there is extra pay, so it stays quiet
+  // until then and turns red the moment money is entered without one.
+  const reasonCell = row => `<input class="pr-in pr-in-text${prNeedsReason(row) ? ' pr-missing' : ''}"
+       placeholder="${prExtra(row) > 0 ? 'Reason required' : '—'}"
+       title="${prExtra(row) > 0 ? 'Say why this extra pay is being given' : 'Only needed when there is extra pay'}"
+       value="${prEsc(PR_TYPED.reason[row.id] || '')}"
+       oninput="prType('reason',${row.id},this.value)">`;
+
+  const shown = prVisible();
+  const body = shown.map(row => {
     const flag = row.needsAnswer
       ? ` <span class="pr-flag" title="${row.needsAnswer} record(s) on this person could not be read — see the Salary Calculator">!</span>` : '';
     const hl = row.hl ? `<span class="pr-hl" title="Half a day's pay each — counted as a present day in P, then half taken off">${row.hl}</span>` : '0';
-    return `<tr>
+    // Keyed by person, not by position: once rows can be filtered and sorted,
+    // the row a typed cell belongs to can no longer be found by its index.
+    return `<tr data-id="${row.id}">
       <td class="pr-name">${prEsc(row.name)}${flag}<span class="pr-dept">${prEsc(row.department)}</span></td>
       <td class="pr-c">${cell('p', row, prP(row), '52px')}</td>
       <td class="pr-c">${row.pl}</td>
@@ -141,12 +253,26 @@ function prRender() {
       <td class="pr-c">${row.cw}</td>
       <td class="pr-c pr-pay">${cell('payable', row, prPayable(row), '62px')}</td>
       <td class="pr-c">${cell('basic', row, PR_TYPED.basic[row.id], '92px')}</td>
+      <td class="pr-c">${cell('extra', row, PR_TYPED.extra[row.id], '84px')}</td>
+      <td class="pr-c pr-reason">${reasonCell(row)}</td>
       <td class="pr-c pr-ctc">${prCtc(row) ? prRs(prCtc(row)) : '<span class="pr-dim">—</span>'}</td>
     </tr>`;
   }).join('');
 
-  const paid = r.rows.filter(x => prNum(PR_TYPED.basic[x.id]) > 0);
+  // The total follows what is on screen, and its label says so — a department
+  // filter is usually a question about that department's wage bill.
+  const paid = shown.filter(x => prNum(PR_TYPED.basic[x.id]) > 0 || prExtra(x) > 0);
   const total = paid.reduce((s, x) => s + prCtc(x), 0);
+  // The missing-reason check deliberately covers EVERY row, filtered out or
+  // not: payroll is one document, and a problem must not be hideable behind a
+  // filter.
+  const missing = r.rows.filter(prNeedsReason);
+  const filtered = shown.length !== r.rows.length;
+
+  const depts = [...new Set(r.rows.map(x => x.department).filter(Boolean))].sort();
+  const arrow = c => PR_SORT.col !== c ? '' : (PR_SORT.dir === 1 ? ' ▲' : ' ▼');
+  const th = (col, label, title) =>
+    `<th class="pr-sortable${PR_SORT.col === col ? ' pr-sorted' : ''}" title="${title}" onclick="prSort('${col}')">${label}${arrow(col)}</th>`;
 
   out.innerHTML = `
     <div class="pr-head">
@@ -160,23 +286,44 @@ function prRender() {
         </div>
       </div>
       <div class="pr-total">
-        <div class="pr-total-label">Total for ${paid.length} with a salary</div>
+        <div class="pr-total-label">Total for ${paid.length}${filtered ? ' shown' : ''} with a salary</div>
         <div class="pr-total-amt">₹${prRs(total)}</div>
       </div>
     </div>
 
+    <div class="pr-filters">
+      <input id="prQ" class="pr-search" type="search" placeholder="Search a name or department…"
+             value="${prEsc(PR_FILTER.q)}" oninput="prSetFilter('q',this.value)">
+      <select onchange="prSetFilter('dept',this.value)">
+        <option value="">All departments</option>
+        ${depts.map(d => `<option value="${prEsc(d)}"${PR_FILTER.dept === d ? ' selected' : ''}>${prEsc(d)}</option>`).join('')}
+      </select>
+      <select onchange="prSetFilter('show',this.value)">
+        ${Object.entries(PR_SHOW).map(([k, v]) =>
+          `<option value="${k}"${PR_FILTER.show === k ? ' selected' : ''}>${v[0]}</option>`).join('')}
+      </select>
+      <span class="pr-count">${shown.length} of ${r.rows.length}</span>
+      ${filtered || PR_SORT.col ? `<button class="pr-clear" onclick="prClearFilter();PR_SORT={col:'',dir:1};prRender()">Clear</button>` : ''}
+    </div>
+
     <div class="pr-scroll"><table class="pr-tbl">
       <thead><tr>
-        <th>Employee Name</th><th title="Days present = days in month − WO − PL − A. Type over it to change it.">P</th>
-        <th title="Paid leave taken">PL</th><th title="Absent — full-day leave beyond the free one">A</th>
-        <th title="Half day leave">HL</th><th title="One free a month; each one beyond that costs half a day">WFH</th>
-        <th title="Week off — Sundays plus the last Saturday">WO</th>
-        <th title="Compensatory work — approved extra working, in days">CW</th>
-        <th title="P + PL + WO + CW + bonus − WFH cut − half a day per HL. Matches the Salary Calculator.">PAYABLE DAYS</th>
-        <th>Basic Salary</th><th title="Basic ÷ days in month × payable days">Monthly CTC</th>
+        ${th('name', 'Employee Name', 'Click to sort by name')}
+        ${th('p', 'P', 'Days present = days in month − WO − PL − A. Type over it to change it. Click to sort.')}
+        ${th('pl', 'PL', 'Paid leave taken. Click to sort.')}
+        ${th('a', 'A', 'Absent — full-day leave beyond the free one. Click to sort.')}
+        ${th('hl', 'HL', 'Half day leave. Click to sort.')}
+        ${th('wfh', 'WFH', 'One free a month; each one beyond that costs half a day. Click to sort.')}
+        ${th('wo', 'WO', 'Week off — Sundays plus the last Saturday. Click to sort.')}
+        ${th('cw', 'CW', 'Compensatory work — approved extra working, in days. Click to sort.')}
+        ${th('payable', 'PAYABLE DAYS', 'P + PL + WO + CW + bonus − WFH cut − half a day per HL. Matches the Salary Calculator. Click to sort.')}
+        ${th('basic', 'Basic Salary', 'Click to sort')}
+        ${th('extra', 'Extra Pay', 'A flat amount on top — a bonus, an incentive, an arrear. Not per day. Click to sort.')}
+        <th title="Required whenever there is extra pay">Reason</th>
+        ${th('ctc', 'Monthly CTC', 'Basic ÷ days in month × payable days, plus extra pay. Click to sort.')}
       </tr></thead>
       <tbody>${body}</tbody>
-    </table></div>
+    </table>${shown.length ? '' : '<div class="pr-empty">Nothing matches that filter.</div>'}</div>
 
     <div class="pr-note" style="margin-top:12px">
       <strong>P = ${r.daysInMonth} − WO − PL − A.</strong> Whatever is left of the month
@@ -188,14 +335,35 @@ function prRender() {
       beyond that costs half a day. A is not added back — an absent day is the one that
       is not paid. These are the same rules the Salary Calculator applies, and the two
       pages agree person by person. Every P, WO and payable cell can be typed over.
-      Monthly CTC = Basic ÷ ${r.daysInMonth} × payable days.
-      Basic salaries stay in this browser only — they are never sent to the server.
+      <br><strong>Monthly CTC = Basic ÷ ${r.daysInMonth} × payable days, plus any extra pay.</strong>
+      Extra pay is a flat amount — a bonus, an incentive, an arrear — and needs a reason
+      written against it before the CSV will download. Basic salaries stay in this browser
+      only, and carry to the next month; extra pay is kept against this month alone.
+      Neither is ever sent to the server.
+    </div>
+
+    <div id="prMissing" class="pr-warn" style="display:${missing.length ? 'block' : 'none'}">
+      <strong><span id="prMissingN">${missing.length}</span> row(s) have extra pay with no reason.</strong>
+      Write why the money is being paid. The CSV will not download until every one has a reason.
+      <div id="prMissingWho" class="pr-note">${missing.map(m => prEsc(m.name)).join(', ')}</div>
     </div>
 
     <div class="pr-actions">
       <button class="btn-secondary" onclick="prClearSalaries()">Clear saved salaries</button>
       <button class="btn-primary" onclick="prExport()">⬇ Download as CSV</button>
     </div>`;
+}
+
+// Keep the banner in step while someone types, without redrawing the table.
+function prShowMissing() {
+  const missing = PR_DATA.rows.filter(prNeedsReason);
+  const box = document.getElementById('prMissing');
+  if (!box) return;
+  box.style.display = missing.length ? 'block' : 'none';
+  const n = document.getElementById('prMissingN');
+  const who = document.getElementById('prMissingWho');
+  if (n) n.textContent = missing.length;
+  if (who) who.textContent = missing.map(m => m.name).join(', ');
 }
 
 // A typed cell redraws only the figures that depend on it, so the input keeps
@@ -206,8 +374,11 @@ function prType(kind, id, value) {
   if (kind === 'payable') PR_TYPED.payable[id] = value === '' ? null : prNum(value);
   else PR_TYPED[kind][id] = value;
   if (kind === 'basic') prSaveSalaries();
+  if (kind === 'extra' || kind === 'reason') prSaveExtra();
 
-  const tr = document.querySelectorAll('#prResult .pr-tbl tbody tr')[PR_DATA.rows.indexOf(row)];
+  // By id, not by index: with a filter or a sort on, the row's position in
+  // PR_DATA.rows is no longer its position on screen.
+  const tr = document.querySelector(`#prResult .pr-tbl tbody tr[data-id="${id}"]`);
   if (tr) {
     // P follows the week offs while nobody has typed over it.
     if (kind === 'wo' && (PR_TYPED.p[id] == null || PR_TYPED.p[id] === '')) {
@@ -218,14 +389,26 @@ function prType(kind, id, value) {
       const pay = tr.querySelector('.pr-pay .pr-in');
       if (pay && PR_TYPED.payable[id] == null) pay.value = prPayable(row);
     }
+    // Typing an amount is what makes the reason box compulsory, so its red
+    // state has to follow the amount keystroke by keystroke, not on redraw.
+    if (kind === 'extra' || kind === 'reason') {
+      const box = tr.querySelector('.pr-reason .pr-in');
+      if (box) {
+        box.classList.toggle('pr-missing', prNeedsReason(row));
+        box.placeholder = prExtra(row) > 0 ? 'Reason required' : '—';
+      }
+      prShowMissing();
+    }
     const ctc = tr.querySelector('.pr-ctc');
     if (ctc) ctc.innerHTML = prCtc(row) ? prRs(prCtc(row)) : '<span class="pr-dim">—</span>';
   }
-  const paid = PR_DATA.rows.filter(x => prNum(PR_TYPED.basic[x.id]) > 0);
+  const shown = prVisible();
+  const paid = shown.filter(x => prNum(PR_TYPED.basic[x.id]) > 0 || prExtra(x) > 0);
   const amt = document.querySelector('#prResult .pr-total-amt');
   const lbl = document.querySelector('#prResult .pr-total-label');
   if (amt) amt.textContent = '₹' + prRs(paid.reduce((s, x) => s + prCtc(x), 0));
-  if (lbl) lbl.textContent = `Total for ${paid.length} with a salary`;
+  if (lbl) lbl.textContent = `Total for ${paid.length}` +
+    (shown.length !== PR_DATA.rows.length ? ' shown' : '') + ' with a salary';
 }
 
 function prClearSalaries() {
@@ -238,19 +421,41 @@ function prClearSalaries() {
 
 function prExport() {
   const r = PR_DATA;
+  // A sheet that leaves the app is the one an accountant acts on, so extra pay
+  // without a reason must not get that far.
+  const missing = r.rows.filter(prNeedsReason);
+  if (missing.length) {
+    // Clear the filter first, or the rows being complained about may not even
+    // be on screen.
+    prClearFilter();
+    prShowMissing();
+    const box = document.querySelector('#prResult .pr-reason .pr-missing');
+    if (box) box.focus();
+    showToast(`Give a reason for the extra pay first: ${missing.map(m => m.name).join(', ')}`, 'error');
+    return;
+  }
   const q = s => /[",\n]/.test(String(s)) ? '"' + String(s).replace(/"/g, '""') + '"' : String(s);
   const lines = [['Employee Name', 'Department', 'P', 'PL', 'A', 'HL', 'WFH', 'WO', 'CW',
-                  'PAYABLE DAYS', 'Basic Salary', 'Monthly CTC'].join(',')];
-  for (const row of r.rows) {
+                  'PAYABLE DAYS', 'Basic Salary', 'Extra Pay', 'Reason', 'Monthly CTC'].join(',')];
+  const shown = prVisible();
+  for (const row of shown) {
     lines.push([row.name, row.department, prP(row), row.pl, row.a, row.hl,
       row.wfh, prNum(PR_TYPED.wo[row.id]), row.cw, prPayable(row),
-      prNum(PR_TYPED.basic[row.id]) || '', prCtc(row) || ''].map(q).join(','));
+      prNum(PR_TYPED.basic[row.id]) || '', prExtra(row) || '', prReason(row),
+      prCtc(row) || ''].map(q).join(','));
   }
   // The month and the divisor travel with the file: a CTC column means nothing
   // six months later without knowing what it was divided by.
   lines.push('');
   lines.push(q(`${prMonthName(r.month)} — ${r.daysInMonth} days, ${r.weekOff.total} week offs ` +
-    `(every Sunday plus the last Saturday). Monthly CTC = Basic / ${r.daysInMonth} x payable days.`));
+    `(every Sunday plus the last Saturday). Monthly CTC = Basic / ${r.daysInMonth} x payable days, plus extra pay.`));
+  if (shown.length !== r.rows.length) {
+    // A partial sheet must say so, or it reads as the whole payroll.
+    lines.push(q(`Filtered: ${shown.length} of ${r.rows.length} employees` +
+      (PR_FILTER.dept ? `, department "${PR_FILTER.dept}"` : '') +
+      (PR_FILTER.q ? `, matching "${PR_FILTER.q}"` : '') +
+      (PR_FILTER.show !== 'all' ? `, ${PR_SHOW[PR_FILTER.show][0].toLowerCase()}` : '') + '.'));
+  }
 
   const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
   const a = document.createElement('a');

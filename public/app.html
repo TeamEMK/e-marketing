@@ -1843,21 +1843,48 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       #page-payroll .pr-f{display:flex;flex-direction:column;gap:4px}
       #page-payroll .pr-f label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft)}
       #page-payroll .pr-f input{padding:10px 12px;font-size:14px;border:1.5px solid var(--dk-line,#e2e8f0);border-radius:8px;background:var(--dk-card,#fff);color:var(--ink)}
+      #page-payroll .pr-filters{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+      #page-payroll .pr-filters input,#page-payroll .pr-filters select{padding:8px 11px;font-size:13px;border:1.5px solid var(--dk-line,#e2e8f0);border-radius:8px;background:var(--dk-card,#fff);color:var(--ink)}
+      #page-payroll .pr-search{min-width:250px}
+      #page-payroll .pr-count{font-size:12px;color:var(--ink-soft);font-weight:600}
+      #page-payroll .pr-clear{padding:7px 13px;font-size:12.5px;font-weight:600;border:1.5px solid var(--dk-line,#e2e8f0);border-radius:8px;background:transparent;color:var(--ink-soft);cursor:pointer}
+      #page-payroll .pr-clear:hover{background:var(--dk-card-2,#f1f5f9);color:var(--ink)}
+      #page-payroll .pr-sortable{cursor:pointer;user-select:none}
+      #page-payroll .pr-sortable:hover{color:var(--accent)}
+      #page-payroll .pr-sorted{color:var(--accent)}
+      #page-payroll .pr-empty{padding:28px;text-align:center;font-size:13.5px;color:var(--ink-soft)}
       #page-payroll .pr-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:12px;font-size:13.5px;color:var(--ink)}
       #page-payroll .pr-total{text-align:right}
       #page-payroll .pr-total-label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft)}
       #page-payroll .pr-total-amt{font-size:24px;font-weight:800;color:#16a34a;line-height:1.2}
-      #page-payroll .pr-scroll{overflow:auto;border:1px solid var(--dk-line,#e2e8f0);border-radius:12px;background:var(--dk-card,#fff)}
+      /* The table scrolls inside this box rather than letting the page scroll,
+         which is what makes position:sticky on the header actually hold: a
+         sticky th only sticks to its own scrolling ancestor. 45 rows and 13
+         columns otherwise leave you looking at bare numbers with no headings. */
+      #page-payroll .pr-scroll{overflow:auto;max-height:calc(100vh - 290px);min-height:320px;border:1px solid var(--dk-line,#e2e8f0);border-radius:12px;background:var(--dk-card,#fff)}
       #page-payroll .pr-tbl{width:100%;border-collapse:collapse;font-size:13px}
       #page-payroll .pr-tbl th{position:sticky;top:0;z-index:1;background:var(--dk-card-2,#f8fafc);text-align:center;font-size:10.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--ink-soft);font-weight:700;padding:9px 8px;border-bottom:1.5px solid var(--dk-line,#e2e8f0);white-space:nowrap}
       #page-payroll .pr-tbl th:first-child{text-align:left}
       #page-payroll .pr-tbl td{padding:5px 8px;border-bottom:1px solid var(--dk-line,#f1f5f9);color:var(--ink)}
       #page-payroll .pr-tbl tbody tr:hover{background:var(--dk-card-2,#f8fafc)}
       #page-payroll .pr-c{text-align:center;white-space:nowrap}
+      /* The name column stays put while the figures scroll sideways, or a row
+         in the middle of thirteen columns is just numbers with no owner.
+         It needs its own background, since a sticky cell would otherwise show
+         the cells sliding underneath it. */
+      #page-payroll .pr-tbl th:first-child,
+      #page-payroll .pr-tbl td:first-child{position:sticky;left:0;z-index:2;background:var(--dk-card,#fff)}
+      #page-payroll .pr-tbl th:first-child{z-index:3;background:var(--dk-card-2,#f8fafc)}
+      #page-payroll .pr-tbl tbody tr:hover td:first-child{background:var(--dk-card-2,#f8fafc)}
       #page-payroll .pr-name{white-space:nowrap;font-weight:600}
       #page-payroll .pr-dept{display:block;font-size:11px;font-weight:400;color:var(--ink-soft)}
       #page-payroll .pr-in{padding:5px 7px;font-size:13px;text-align:center;border:1px solid var(--dk-line,#e2e8f0);border-radius:6px;background:transparent;color:var(--ink)}
       #page-payroll .pr-in:focus{outline:2px solid var(--accent);outline-offset:-1px}
+      #page-payroll .pr-in-text{text-align:left;width:190px}
+      /* Extra pay with no reason: red until somebody writes one. */
+      #page-payroll .pr-missing{border-color:#dc2626;background:rgba(220,38,38,.07)}
+      #page-payroll .pr-missing::placeholder{color:#dc2626;opacity:.9}
+      #page-payroll .pr-reason{text-align:left}
       #page-payroll .pr-pay .pr-in{font-weight:700}
       #page-payroll .pr-ctc{font-weight:700;text-align:right}
       #page-payroll .pr-dim{color:var(--ink-soft);font-weight:400}
