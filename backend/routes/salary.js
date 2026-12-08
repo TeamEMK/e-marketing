@@ -249,11 +249,20 @@ module.exports = function registerSalaryRoutes(app, deps) {
   };
 
   // The dropdown: who a salary can be worked out for.
+  //
+  // `role <> 'client' AND client_id IS NULL` is the house test for "a person
+  // who works here" (the company-directory query in server.js uses the same
+  // pair): client-portal logins live in this table too, and without both halves
+  // the dropdown lists clients -- "Allcor Panel", "Ambraee" -- next to staff.
+  // No active/inactive test is needed: Deactivate archives the row and DELETES
+  // it, so anybody still in `users` is current.
   app.get('/api/salary/employees', requireAuth, async (req, res) => {
     if (guard(req, res)) return;
     try {
       const [rows] = await db.query(
-        `SELECT id, name, role, department FROM users ORDER BY name`);
+        `SELECT id, name, role, department FROM users
+          WHERE role <> 'client' AND client_id IS NULL
+          ORDER BY name`);
       res.set('Cache-Control', 'no-store');
       res.json({ employees: rows });
     } catch (err) {
@@ -282,7 +291,11 @@ module.exports = function registerSalaryRoutes(app, deps) {
     }
 
     try {
-      const [[emp]] = await db.query(`SELECT id, name FROM users WHERE id = ?`, [userId]);
+      // Same test as the dropdown, so a client-portal id typed into the query
+      // string cannot be "paid" either.
+      const [[emp]] = await db.query(
+        `SELECT id, name FROM users WHERE id = ? AND role <> 'client' AND client_id IS NULL`,
+        [userId]);
       if (!emp) return res.status(404).json({ error: 'No such employee' });
 
       // A request can start in one month and end in the next, so the window is
