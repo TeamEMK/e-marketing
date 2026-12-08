@@ -18,6 +18,7 @@ const CONFIG = {
   wfhDeductionRate: 0.5,             // each further WFH day costs half a day's pay
   paidLeavesPerMonth: 1,             // full-day leaves that cost nothing
   unpaidLeaveRate: 1,                // each further leave costs a full day's pay
+  halfDayRate: 0.5,                  // each half day costs half a day's pay, from the first
   unusedPaidLeaveBonus: true,        // taking no leave pays one extra day
   extraWorkingFullDayMinutes: 300,   // 5 hours or more on a date is a full day
   extraWorkingHalfDayValue: 0.5,     // below that, half a day
@@ -61,9 +62,8 @@ function inMonth(dateStr, year, month) {
  * a person can look at it. Half pay for a day nobody can explain is worse
  * than a question.
  *
- * Half-day leave is the one case the written policy does not cover, so it is
- * counted, listed and flagged (`halfDay.needsPolicyAnswer`) but kept out of
- * the arithmetic until somebody says what it is worth.
+ * Half-day leave costs half a day's pay from the first one -- there is no free
+ * half day the way there is a free full-day leave.
  *
  * @param {number} monthlySalary
  * @param {number} year            e.g. 2026
@@ -158,8 +158,13 @@ function calculateSalary(monthlySalary, year, month, records = [], config = {}) 
   const unusedPaidLeaves = Math.max(0, C.paidLeavesPerMonth - leaveDates.length);
   const unusedLeaveBonus = C.unusedPaidLeaveBonus ? round2(unusedPaidLeaves * perDayRate) : 0;
 
-  // ── Half day leave — counted and shown, never priced ───────────────────
+  // ── Half day leave ─────────────────────────────────────────────────────
+  // Half a day's pay each, from the first one: there is no free half day the
+  // way there is a free full-day leave. The user settled this on 2026-12-08
+  // ("1 halfday par din ka aadha cut hoga"); until then these were counted and
+  // flagged but never priced.
   const halfDayDates = [...seen[TYPES.HALF]].sort();
+  const halfDayDeduction = round2(halfDayDates.length * C.halfDayRate * perDayRate);
 
   // ── The sum ────────────────────────────────────────────────────────────
   // Rounded once, at the end, from the unrounded parts: rounding each line
@@ -168,7 +173,8 @@ function calculateSalary(monthlySalary, year, month, records = [], config = {}) 
     + (extraDayValue * perDayRate)
     + (unusedPaidLeaves * (C.unusedPaidLeaveBonus ? 1 : 0) * perDayRate)
     - (wfhExcess * C.wfhDeductionRate * perDayRate)
-    - (unpaidLeaves * C.unpaidLeaveRate * perDayRate);
+    - (unpaidLeaves * C.unpaidLeaveRate * perDayRate)
+    - (halfDayDates.length * C.halfDayRate * perDayRate);
 
   return {
     month: `${year}-${pad(month)}`, totalDays,
@@ -180,8 +186,7 @@ function calculateSalary(monthlySalary, year, month, records = [], config = {}) 
              unpaid: unpaidLeaves, deduction: unpaidLeaveDeduction,
              unusedPaidLeaves, bonus: unusedLeaveBonus },
     halfDay: { dates: halfDayDates, total: halfDayDates.length,
-               needsPolicyAnswer: halfDayDates.length > 0,
-               note: 'The leave policy does not say what a half day is worth, so these are not in the total.' },
+               rate: C.halfDayRate, deduction: halfDayDeduction },
     ignored,
     netSalary: round2(netExact),
   };

@@ -63,18 +63,25 @@ async function prLoad() {
   prRender();
 }
 
-// PAYABLE DAYS = P + PL + WO + CW + half of each HL.
+// PAYABLE DAYS = P + PL + WO + CW − half a day for each HL.
 //
-// This is the formula that reproduces the accountant's sheet exactly (its five
+// The P + PL + WO + CW part reproduces the accountant's sheet exactly (its five
 // rows all read P + WO + CW, with PL, A, HL and WFH at zero). A is NOT added,
-// because an absent day is the one that is not paid. ⚠️ WFH is not added or
-// deducted either -- the sheet shows the column but never a non-zero one, so
-// what it should do has not been settled. Every payable cell can be typed over.
+// because an absent day is the one that is not paid.
+//
+// HL is SUBTRACTED: a half day costs half a day's pay (settled 2026-12-08), so
+// it has to pull payable down, not push it up. ⚠️ That means **P should count a
+// half-day as a day present** — counting it as 0.5 in P as well would take the
+// half off twice.
+//
+// ⚠️ WFH is neither added nor deducted -- the sheet shows the column but never a
+// non-zero one, so what it should do has not been settled. Every payable cell
+// can be typed over.
 function prPayable(row) {
   if (PR_TYPED.payable[row.id] != null) return PR_TYPED.payable[row.id];
   const p = prNum(PR_TYPED.p[row.id]);
   const wo = prNum(PR_TYPED.wo[row.id]);
-  return Math.round((p + row.pl + wo + row.cw + row.hl * 0.5) * 100) / 100;
+  return Math.round((p + row.pl + wo + row.cw - row.hl * 0.5) * 100) / 100;
 }
 function prCtc(row) {
   const basic = prNum(PR_TYPED.basic[row.id]);
@@ -93,7 +100,7 @@ function prRender() {
   const body = r.rows.map(row => {
     const flag = row.needsAnswer
       ? ` <span class="pr-flag" title="${row.needsAnswer} record(s) on this person could not be read — see the Salary Calculator">!</span>` : '';
-    const hl = row.hl ? `<span class="pr-hl" title="The leave policy does not price a half day">${row.hl}</span>` : '0';
+    const hl = row.hl ? `<span class="pr-hl" title="Half a day's pay each — counted as a present day in P, then half taken off">${row.hl}</span>` : '0';
     return `<tr>
       <td class="pr-name">${prEsc(row.name)}${flag}<span class="pr-dept">${prEsc(row.department)}</span></td>
       <td class="pr-c">${cell('p', row, PR_TYPED.p[row.id], '52px')}</td>
@@ -136,18 +143,18 @@ function prRender() {
         <th title="Half day leave">HL</th><th title="Work from home days">WFH</th>
         <th title="Week off — Sundays plus the last Saturday">WO</th>
         <th title="Compensatory work — approved extra working, in days">CW</th>
-        <th title="P + PL + WO + CW + half of each HL">PAYABLE DAYS</th>
+        <th title="P + PL + WO + CW − half a day for each HL">PAYABLE DAYS</th>
         <th>Basic Salary</th><th title="Basic ÷ days in month × payable days">Monthly CTC</th>
       </tr></thead>
       <tbody>${body}</tbody>
     </table></div>
 
     <div class="pr-note" style="margin-top:12px">
-      <strong>Payable days = P + PL + WO + CW + half of each HL.</strong>
-      A is not added — an absent day is the one that is not paid. WFH is shown but
-      neither added nor deducted, because that rule has not been settled; and the
-      leave policy still does not say what a half day is worth, so the half here is
-      a placeholder. Type over any payable cell to override it.
+      <strong>Payable days = P + PL + WO + CW − half a day for each HL.</strong>
+      A is not added — an absent day is the one that is not paid. Each half day
+      costs half a day's pay, so count a <em>half-day as a day present</em> in P,
+      or the half comes off twice. WFH is shown but neither added nor deducted,
+      because that rule has not been settled. Type over any payable cell to override it.
       Monthly CTC = Basic ÷ ${r.daysInMonth} × payable days.
       Basic salaries stay in this browser only — they are never sent to the server.
     </div>

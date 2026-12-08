@@ -111,6 +111,7 @@ function salRender(r) {
         ${lv.bonus ? line('Unused paid leave', `${lv.unusedPaidLeaves} paid leave not taken`, lv.bonus, '+') : ''}
         ${wfh.deduction ? line('Work from home', `${wfh.total} day${wfh.total === 1 ? '' : 's'}, ${wfh.allowed} free — ${wfh.excess} at half pay`, wfh.deduction, '-') : ''}
         ${lv.deduction ? line('Unpaid leave', `${lv.total} leave${lv.total === 1 ? '' : 's'}, ${lv.paid} paid — ${lv.unpaid} unpaid`, lv.deduction, '-') : ''}
+        ${r.halfDay && r.halfDay.deduction ? line('Half day leave', `${r.halfDay.total} half day${r.halfDay.total === 1 ? '' : 's'}, half a day's pay each`, r.halfDay.deduction, '-') : ''}
         <div class="sal-line sal-total">
           <div class="sal-line-l"><span class="sal-line-label">Net salary</span></div>
           <div class="sal-line-a">${salRs(r.netSalary)}</div>
@@ -141,13 +142,11 @@ function salRender(r) {
       <div class="sal-note">${lv.paid} paid${lv.unpaid ? `, ${lv.unpaid} unpaid at a full day each` : ''}.</div></div>`;
   }
 
-  // ── Half day leave: counted, shown, never priced ─────────────────────
-  if (r.halfDay && r.halfDay.needsPolicyAnswer) {
-    html += `<div class="sal-warn">
-      <strong>${r.halfDay.total} half day leave${r.halfDay.total === 1 ? '' : 's'} not in this total.</strong>
+  // ── Half day leave ───────────────────────────────────────────────────
+  if (r.halfDay && r.halfDay.total) {
+    html += `<div class="sal-sec"><h3>Half day leave — ${r.halfDay.total}</h3>
       <div class="sal-chips">${dateChips(r.halfDay.dates)}</div>
-      The leave policy does not say what a half day is worth, so nothing has been
-      added or deducted for these. Decide the rule and they can be priced.</div>`;
+      <div class="sal-note">Half a day's pay each, from the first one — there is no free half day.</div></div>`;
   }
 
   // ── Anything unusable, with the reason ───────────────────────────────
@@ -175,11 +174,8 @@ function salCopy() {
   if (r.leave.bonus) L.push(`Unused leave     + ${salRs(r.leave.bonus)}`);
   if (r.wfh.deduction) L.push(`WFH over limit   − ${salRs(r.wfh.deduction)}  (${r.wfh.excess} day${r.wfh.excess === 1 ? '' : 's'})`);
   if (r.leave.deduction) L.push(`Unpaid leave     − ${salRs(r.leave.deduction)}  (${r.leave.unpaid} leave${r.leave.unpaid === 1 ? '' : 's'})`);
+  if (r.halfDay && r.halfDay.deduction) L.push(`Half day leave   − ${salRs(r.halfDay.deduction)}  (${r.halfDay.total} half day${r.halfDay.total === 1 ? '' : 's'})`);
   L.push(`NET SALARY         ${salRs(r.netSalary)}`);
-  if (r.halfDay && r.halfDay.needsPolicyAnswer) {
-    L.push('');
-    L.push(`Not included: ${r.halfDay.total} half day leave (${r.halfDay.dates.map(salDay).join(', ')}) — the policy does not price a half day.`);
-  }
   const needs = (r.ignored || []).filter(i => i.needsAnswer);
   if (needs.length) {
     L.push('');
