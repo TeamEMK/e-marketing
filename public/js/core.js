@@ -450,6 +450,12 @@ async function init() {
     // it is revocable per user from Access Control.
     const prNav = document.getElementById('nav-paymentreq');
     if (prNav) prNav.style.display = canSee('paymentreq') ? 'flex' : 'none';
+    // Salary Calculator nav — ME.canSeeSalary is set by /api/me from
+    // SALARY_VIEWER_IDS and cannot be granted through Access Control, so this
+    // one flag is the whole rule. An admin "viewing as" one of those people
+    // does not get it; the server clears the flag for them.
+    const salNav = document.getElementById('nav-salary');
+    if (salNav) salNav.style.display = (ME && ME.canSeeSalary) ? 'flex' : 'none';
     refreshNavGroupVisibility();
 
     // Mirror the sidebar into the mobile bottom tab bar, and keep it in sync
@@ -684,5 +690,5 @@ function setMinDates() {
 // ══════════════════════════════════════════════════════
 // NAVIGATION
 // ══════════════════════════════════════════════════════
-const pageTitles = {dashboard:'Dashboard',alltasks:'All Tasks',approvals:'Approvals',users:'Users',profile:'Profile',mis:'MIS Report',race:'🏁 Race Tracker',fms:'FMS Admin','fms-tasks':'FMS Tasks',daily:'Daily Task Form',clients:'Client Master',compliance:'Compliance Tracker',dailyreports:'Daily Reports',leaves:'Leave Tracker',attendance:'🕒 Attendance',meetings:'📅 Scheduler','client-portal':'🏢 My Portal',inventory:'📦 Inventory',hrm:'👥 HR Portal',dms:'📁 DMS',feedback:'⚠️ Client Escalations',paymentreq:'💳 Payment Request',creditcards:'💳 Credit Card Statement',logs:'🗑 Logs',composemail:'✉️ Compose Email',emkcreds:'🔐 EMK Credentials',leads:'📇 Leads Enquiry',enquiry:'📝 Enquiry Capture'};
+const pageTitles = {dashboard:'Dashboard',alltasks:'All Tasks',approvals:'Approvals',users:'Users',profile:'Profile',mis:'MIS Report',race:'🏁 Race Tracker',fms:'FMS Admin','fms-tasks':'FMS Tasks',daily:'Daily Task Form',clients:'Client Master',compliance:'Compliance Tracker',dailyreports:'Daily Reports',leaves:'Leave Tracker',attendance:'🕒 Attendance',meetings:'📅 Scheduler','client-portal':'🏢 My Portal',inventory:'📦 Inventory',hrm:'👥 HR Portal',dms:'📁 DMS',feedback:'⚠️ Client Escalations',paymentreq:'💳 Payment Request',creditcards:'💳 Credit Card Statement',logs:'🗑 Logs',composemail:'✉️ Compose Email',emkcreds:'🔐 EMK Credentials',leads:'📇 Leads Enquiry',enquiry:'📝 Enquiry Capture',salary:'💰 Salary Calculator'};
 

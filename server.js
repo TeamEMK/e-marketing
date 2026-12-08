@@ -2350,6 +2350,13 @@ app.get('/api/me', requireAuth, async (req, res) => {
       // EMK Credentials page: for the people on the list, also when an admin
       // opens one of their dashboards with the Dashboard switcher (view as).
       rows[0].canSeeEmkCredentials = BA_CREDENTIALS_VIEWER_IDS.includes(Number(req.session.userId));
+      // The Salary Calculator page. Deliberately NOT extended to an admin who
+      // is "viewing as" one of these people, unlike the line above: that would
+      // hand everyone's pay to anyone who can use the Dashboard switcher. The
+      // route behind the page makes the same check, so this only hides a page
+      // that would refuse to load anyway.
+      rows[0].canSeeSalary = !req.session.impersonatedBy &&
+        SALARY_VIEWER_IDS.includes(Number(req.session.userId));
     } catch (e) {
       rows[0].canApprovePayments = false;
       rows[0].canReviewMdoTasks  = false; rows[0].canViewCreditCards = false;
@@ -2358,6 +2365,7 @@ app.get('/api/me', requireAuth, async (req, res) => {
       rows[0].canViewBillingName = false;
       rows[0].canManageInvoices  = false;
       rows[0].canSeeEmkCredentials = false;
+      rows[0].canSeeSalary = false;
     }
     try {
       const [[pd]] = await db.query('SELECT cm_priority_dept FROM users WHERE id=?', [req.session.userId]);
@@ -8822,6 +8830,14 @@ const PEOPLE_SETTINGS = {
 // them too; the user asked for that on 2026-10-11.
 //   5  Akhilesh Vyas
 const BA_CREDENTIALS_VIEWER_IDS = [5];
+
+// Who sees the Salary Calculator page (backend/routes/salary.js). Same rule as
+// the list above and for the same reason: production user ids, never names.
+// The page shows what a month's pay works out to from someone's approved leave,
+// WFH and extra-working records, so it is kept to the one person who runs
+// payroll. Nothing about it is grantable through Access Control.
+//   41  Naman Gupta
+const SALARY_VIEWER_IDS = [41];
 const PR_APPROVER_KEY = 'payment_approver_ids';
 
 // Same idea as PEOPLE_SETTINGS — a fixed set of people stored in app_settings —
@@ -12606,6 +12622,15 @@ require('./backend/routes/emk-credentials')(app, {
   requireAuth,
   getSheetsClient,
   viewerIds: BA_CREDENTIALS_VIEWER_IDS,
+});
+
+// Salary Calculator — a month's pay from approved leave, WFH and extra working,
+// for SALARY_VIEWER_IDS only (routes/salary.js). Reads leave_requests; writes
+// nothing, and stores no salary: the amount is typed in on the page.
+require('./backend/routes/salary')(app, {
+  db,
+  requireAuth,
+  viewerIds: SALARY_VIEWER_IDS,
 });
 
 // Leave & WFH Policy — everyone signs it once (routes/leave-policy.js).

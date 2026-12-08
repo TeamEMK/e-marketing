@@ -209,6 +209,15 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
           <span class="nav-label-text">Payment Request</span>
         </div>
+        <!-- Salary Calculator: a month's pay from approved leave, WFH and extra
+             working. Only the user ids in SALARY_VIEWER_IDS (server.js) get
+             ME.canSeeSalary, and core.js sets the display from it; every route
+             behind the page makes the same check. Not grantable through
+             Access Control. -->
+        <div class="nav-item" id="nav-salary" style="display:none" onclick="navigate('salary',this)" title="A month's pay from approved leave, WFH and extra working">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v18M8.5 7.5h5a2.5 2.5 0 010 5h-3a2.5 2.5 0 000 5h5"/></svg>
+          <span class="nav-label-text">Salary Calculator</span>
+        </div>
       </div>
     </div>
 
@@ -1743,6 +1752,79 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
   <!-- The pop-up above as React (frontend/src/pages/EkAddForm.jsx); the openers in
        emk-creds.js route here, #ekAddModal is the fallback. -->
   <div id="ekAddRoot" data-react="1" data-react-quiet="1"></div>
+
+  <!-- ══════════════════════════════════════
+       SALARY CALCULATOR — SALARY_VIEWER_IDS only (public/js/salary.js).
+       The monthly salary is typed in here and never stored: the database has
+       no salary column for employees, and adding one would leave everybody's
+       pay at rest behind whatever the next permission change does.
+  ══════════════════════════════════════ -->
+  <div id="page-salary" class="page">
+    <style>
+      /* var(--dk-*) are only defined by the dark theme, so the fallback is the
+         light look and no second rule set is needed. */
+      #page-salary .sal-bar{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px}
+      #page-salary .sal-f{display:flex;flex-direction:column;gap:4px}
+      #page-salary .sal-f label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft)}
+      #page-salary .sal-f select,#page-salary .sal-f input{padding:10px 12px;font-size:14px;border:1.5px solid var(--dk-line,#e2e8f0);border-radius:8px;background:var(--dk-card,#fff);color:var(--ink)}
+      #page-salary .sal-f select{min-width:260px}
+      #page-salary .sal-f input{min-width:150px}
+      #page-salary .sal-card{background:var(--dk-card,#fff);border:1px solid var(--dk-line,#e2e8f0);border-radius:12px;padding:18px}
+      #page-salary .sal-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--dk-line,#f1f5f9);padding-bottom:14px}
+      #page-salary .sal-emp{font-size:19px;font-weight:700;color:var(--ink)}
+      #page-salary .sal-sub{font-size:12.5px;color:var(--ink-soft);margin-top:3px}
+      #page-salary .sal-net{text-align:right}
+      #page-salary .sal-net-label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft)}
+      #page-salary .sal-net-amt{font-size:28px;font-weight:800;color:#16a34a;line-height:1.15}
+      #page-salary .sal-lines{margin-top:12px}
+      #page-salary .sal-line{display:flex;justify-content:space-between;align-items:baseline;gap:14px;padding:8px 0;border-bottom:1px dashed var(--dk-line,#f1f5f9)}
+      #page-salary .sal-line-label{font-size:14px;font-weight:600;color:var(--ink)}
+      #page-salary .sal-line-detail{display:block;font-size:12px;color:var(--ink-soft);margin-top:2px}
+      #page-salary .sal-line-a{font-size:15px;font-weight:600;white-space:nowrap;color:var(--ink)}
+      #page-salary .sal-plus .sal-line-a{color:#16a34a}
+      #page-salary .sal-minus .sal-line-a{color:#dc2626}
+      #page-salary .sal-total{border-bottom:none;border-top:2px solid var(--dk-line,#e2e8f0);margin-top:4px;padding-top:12px}
+      #page-salary .sal-total .sal-line-label,#page-salary .sal-total .sal-line-a{font-size:17px;font-weight:800}
+      #page-salary .sal-sec{margin-top:18px}
+      #page-salary .sal-sec h3{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:#1f4e78}
+      #page-salary .sal-tbl{width:100%;border-collapse:collapse;font-size:13.5px}
+      #page-salary .sal-tbl th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--ink-soft);padding:6px 10px 6px 0;border-bottom:1px solid var(--dk-line,#e2e8f0);font-weight:600}
+      #page-salary .sal-tbl td{padding:7px 10px 7px 0;border-bottom:1px solid var(--dk-line,#f1f5f9);color:var(--ink)}
+      #page-salary .sal-tbl .sal-r{text-align:right;padding-right:0}
+      #page-salary .sal-why{color:var(--ink-soft);font-size:12px}
+      #page-salary .sal-chips{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 6px}
+      #page-salary .sal-chip{font-size:12px;font-weight:600;color:#1e40af;background:#dbeafe;border-radius:10px;padding:3px 9px}
+      #page-salary .sal-note{font-size:12.5px;color:var(--ink-soft)}
+      #page-salary .sal-warn{margin-top:16px;font-size:13px;color:var(--ink);background:rgba(234,179,8,.12);border:1px solid rgba(234,179,8,.45);border-left-width:4px;border-radius:8px;padding:12px 14px;line-height:1.55}
+      #page-salary .sal-warn strong{display:block;margin-bottom:4px}
+      #page-salary .sal-warn ul{margin:6px 0 0;padding-left:20px}
+      #page-salary .sal-actions{display:flex;justify-content:flex-end;margin-top:18px}
+      @media(max-width:768px){
+        #page-salary .sal-f,#page-salary .sal-f select,#page-salary .sal-f input{width:100%;min-width:0}
+        #page-salary .sal-net{text-align:left}
+      }
+    </style>
+    <div class="sal-bar">
+      <div class="sal-f">
+        <label for="salEmp">Employee</label>
+        <select id="salEmp"><option value="">Loading…</option></select>
+      </div>
+      <div class="sal-f">
+        <label for="salMonth">Month</label>
+        <input type="month" id="salMonth">
+      </div>
+      <div class="sal-f">
+        <label for="salAmount">Monthly salary (₹)</label>
+        <input type="number" id="salAmount" min="0" step="1" placeholder="25000" onkeydown="if(event.key==='Enter')salCalculate()">
+      </div>
+      <button class="btn-primary" onclick="salCalculate()">Calculate</button>
+    </div>
+    <div class="sal-note" style="margin-bottom:12px">
+      Worked out from this person's <strong>approved</strong> leave, work-from-home and
+      extra-working records for the month. The salary you type is not saved.
+    </div>
+    <div id="salResult"></div>
+  </div>
 
   <!-- ══════════════════════════════════════
        COMPOSE EMAIL — admin only (public/js/compose-mail.js)
@@ -3895,6 +3977,7 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
 <script src="/js/leave-policy.js?v=20261130a"></script>
 <script src="/js/compose-mail.js?v=20261205a"></script>
 <script src="/js/emk-creds.js?v=20261109a"></script>
+<script src="/js/salary.js?v=20261208a"></script>
 <script src="/js/portal.js?v=20261121a"></script>
 <script src="/js/payments.js?v=20261121a"></script>
 <script src="/js/mdo.js?v=20261201b"></script>
