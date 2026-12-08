@@ -218,6 +218,12 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v18M8.5 7.5h5a2.5 2.5 0 010 5h-3a2.5 2.5 0 000 5h5"/></svg>
           <span class="nav-label-text">Salary Calculator</span>
         </div>
+        <!-- Payroll Register: the accountant's month-wide sheet. Same single
+             flag as the Salary Calculator above -- ME.canSeeSalary. -->
+        <div class="nav-item" id="nav-payroll" style="display:none" onclick="navigate('payroll',this)" title="Every employee's month in one sheet, ready to export">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 3h10a2 2 0 012 2v14a2 2 0 01-2 2H7a2 2 0 01-2-2V5a2 2 0 012-2z"/><path stroke-linecap="round" stroke-width="2" d="M9 8h6M9 12h6M9 16h3"/></svg>
+          <span class="nav-label-text">Payroll Register</span>
+        </div>
       </div>
     </div>
 
@@ -1824,6 +1830,53 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       extra-working records for the month. The salary you type is not saved.
     </div>
     <div id="salResult"></div>
+  </div>
+
+  <!-- ══════════════════════════════════════
+       PAYROLL REGISTER — SALARY_VIEWER_IDS only (public/js/payroll.js).
+       The accountant's month-wide sheet. Basic salaries live in the browser,
+       never on the server, for the same reason the Salary Calculator keeps none.
+  ══════════════════════════════════════ -->
+  <div id="page-payroll" class="page">
+    <style>
+      #page-payroll .pr-bar{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px}
+      #page-payroll .pr-f{display:flex;flex-direction:column;gap:4px}
+      #page-payroll .pr-f label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft)}
+      #page-payroll .pr-f input{padding:10px 12px;font-size:14px;border:1.5px solid var(--dk-line,#e2e8f0);border-radius:8px;background:var(--dk-card,#fff);color:var(--ink)}
+      #page-payroll .pr-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:12px;font-size:13.5px;color:var(--ink)}
+      #page-payroll .pr-total{text-align:right}
+      #page-payroll .pr-total-label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft)}
+      #page-payroll .pr-total-amt{font-size:24px;font-weight:800;color:#16a34a;line-height:1.2}
+      #page-payroll .pr-scroll{overflow:auto;border:1px solid var(--dk-line,#e2e8f0);border-radius:12px;background:var(--dk-card,#fff)}
+      #page-payroll .pr-tbl{width:100%;border-collapse:collapse;font-size:13px}
+      #page-payroll .pr-tbl th{position:sticky;top:0;z-index:1;background:var(--dk-card-2,#f8fafc);text-align:center;font-size:10.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--ink-soft);font-weight:700;padding:9px 8px;border-bottom:1.5px solid var(--dk-line,#e2e8f0);white-space:nowrap}
+      #page-payroll .pr-tbl th:first-child{text-align:left}
+      #page-payroll .pr-tbl td{padding:5px 8px;border-bottom:1px solid var(--dk-line,#f1f5f9);color:var(--ink)}
+      #page-payroll .pr-tbl tbody tr:hover{background:var(--dk-card-2,#f8fafc)}
+      #page-payroll .pr-c{text-align:center;white-space:nowrap}
+      #page-payroll .pr-name{white-space:nowrap;font-weight:600}
+      #page-payroll .pr-dept{display:block;font-size:11px;font-weight:400;color:var(--ink-soft)}
+      #page-payroll .pr-in{padding:5px 7px;font-size:13px;text-align:center;border:1px solid var(--dk-line,#e2e8f0);border-radius:6px;background:transparent;color:var(--ink)}
+      #page-payroll .pr-in:focus{outline:2px solid var(--accent);outline-offset:-1px}
+      #page-payroll .pr-pay .pr-in{font-weight:700}
+      #page-payroll .pr-ctc{font-weight:700;text-align:right}
+      #page-payroll .pr-dim{color:var(--ink-soft);font-weight:400}
+      #page-payroll .pr-bad{color:#dc2626;font-weight:700}
+      #page-payroll .pr-hl{color:#b45309;font-weight:700;border-bottom:1.5px dotted #b45309;cursor:help}
+      #page-payroll .pr-flag{display:inline-block;width:15px;height:15px;line-height:15px;text-align:center;font-size:10px;font-weight:800;color:#fff;background:#f59e0b;border-radius:50%;cursor:help;margin-left:4px}
+      #page-payroll .pr-note{font-size:12.5px;color:var(--ink-soft);line-height:1.6}
+      #page-payroll .pr-warn{font-size:13px;color:var(--ink);background:rgba(234,179,8,.12);border:1px solid rgba(234,179,8,.45);border-left-width:4px;border-radius:8px;padding:12px 14px}
+      #page-payroll .pr-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:14px;flex-wrap:wrap}
+      @media(max-width:768px){#page-payroll .pr-f,#page-payroll .pr-f input{width:100%}#page-payroll .pr-total{text-align:left}}
+    </style>
+    <div class="pr-bar">
+      <div class="pr-f">
+        <label for="prMonth">Month</label>
+        <input type="month" id="prMonth" onchange="prLoad()">
+      </div>
+      <button class="btn-primary" onclick="prLoad()">Load</button>
+    </div>
+    <div id="prResult"></div>
   </div>
 
   <!-- ══════════════════════════════════════
@@ -3978,6 +4031,7 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
 <script src="/js/compose-mail.js?v=20261205a"></script>
 <script src="/js/emk-creds.js?v=20261109a"></script>
 <script src="/js/salary.js?v=20261208a"></script>
+<script src="/js/payroll.js?v=20261208a"></script>
 <script src="/js/portal.js?v=20261121a"></script>
 <script src="/js/payments.js?v=20261121a"></script>
 <script src="/js/mdo.js?v=20261201b"></script>

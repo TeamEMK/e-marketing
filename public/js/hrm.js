@@ -1363,6 +1363,8 @@ function navigate(page, el) {
   // Salary Calculator — only for whom the server set canSeeSalary; both routes
   // behind it make the same check
   if (page === 'salary' && !ME.canSeeSalary) return;
+  // Payroll Register — the same flag, and its route makes the same check
+  if (page === 'payroll' && !ME.canSeeSalary) return;
   // Daily Reports — admin only; every endpoint behind it is requireAdmin
   if (page === 'dailyreports' && ME.role !== 'admin') return;
   // Credit Cards — server-side viewer list decides, Access Control can revoke
@@ -1409,6 +1411,7 @@ function navigate(page, el) {
     composemail: loadComposeMail,
     emkcreds: loadEmkCreds,
     salary: loadSalaryPage,
+    payroll: loadPayrollPage,
     // Loads the website source only; the other three sheets are fetched lazily
     // by switchEnqSource() the first time their tab is picked, so opening the
     // page does not pull four spreadsheets it may not need.

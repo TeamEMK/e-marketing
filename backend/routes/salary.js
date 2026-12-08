@@ -234,6 +234,27 @@ function rowToRecord(row) {
   return { id: row.id, type, status: String(row.status || '').toUpperCase(), dates };
 }
 
+// Week off = every Sunday, plus the LAST Saturday of the month. Confirmed
+// against the accountant's own sheet: Nov-2025 has five Sundays and its last
+// Saturday is the 29th, which is the 6 that sheet shows. A month with four
+// Sundays therefore gives 5, not 6 -- the count is not a constant.
+function weekOffsFor(year, month) {
+  const days = daysInMonth(year, month);
+  const sundays = [], saturdays = [];
+  for (let d = 1; d <= days; d++) {
+    const w = new Date(year, month - 1, d).getDay();
+    if (w === 0) sundays.push(d);
+    else if (w === 6) saturdays.push(d);
+  }
+  const lastSaturday = saturdays[saturdays.length - 1] || null;
+  const dates = sundays.slice();
+  if (lastSaturday) dates.push(lastSaturday);
+  dates.sort((a, b) => a - b);
+  const iso = d => `${year}-${pad(month)}-${pad(d)}`;
+  return { total: dates.length, dates: dates.map(iso),
+           sundays: sundays.map(iso), lastSaturday: lastSaturday ? iso(lastSaturday) : null };
+}
+
 module.exports = function registerSalaryRoutes(app, deps) {
   const { db, requireAuth, viewerIds } = deps;
 
@@ -265,6 +286,79 @@ module.exports = function registerSalaryRoutes(app, deps) {
           ORDER BY name`);
       res.set('Cache-Control', 'no-store');
       res.json({ employees: rows });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // The payroll register: one row per employee for a month, in the shape the
+  // accountant's sheet uses. Reads only.
+  //
+  // PL / A / HL / WFH / CW come out of the SAME calculateSalary() the Salary
+  // Calculator page uses, so the two screens can never disagree about a
+  // person's month. P is not here: the biometric punches are not mapped to
+  // ERP users (0 of 40 emp_codes), and seven people work from home and never
+  // punch at all, so the server has nothing honest to put in it.
+  app.get('/api/salary/register', requireAuth, async (req, res) => {
+    if (guard(req, res)) return;
+
+    const year = Number(req.query.year);
+    const month = Number(req.query.month);
+    if (!Number.isInteger(year) || year < 2000 || year > 2100 ||
+        !Number.isInteger(month) || month < 1 || month > 12) {
+      return res.status(400).json({ error: 'Pick a month' });
+    }
+
+    try {
+      const [employees] = await db.query(
+        `SELECT id, name, department FROM users
+          WHERE role <> 'client' AND client_id IS NULL
+          ORDER BY name`);
+
+      const days = daysInMonth(year, month);
+      const first = `${year}-${pad(month)}-01`;
+      const last = `${year}-${pad(month)}-${pad(days)}`;
+
+      // One query for everyone. Forty-five separate round trips would be silly,
+      // and the month window is widened by one on each side for the same reason
+      // the single-person route does it -- a request can straddle two months.
+      const [all] = await db.query(
+        `SELECT id, user_id, leave_type, from_date, to_date, dates_json, status
+           FROM leave_requests
+          WHERE status = 'approved'
+            AND from_date <= DATE_ADD(?, INTERVAL 1 MONTH)
+            AND (to_date IS NULL OR to_date >= DATE_SUB(?, INTERVAL 1 MONTH))`,
+        [last, first]);
+      const byUser = new Map();
+      for (const r of all) {
+        if (!byUser.has(r.user_id)) byUser.set(r.user_id, []);
+        byUser.get(r.user_id).push(r);
+      }
+
+      const weekOff = weekOffsFor(year, month);
+      const [holidays] = await db.query(
+        `SELECT DATE_FORMAT(holiday_date, '%Y-%m-%d') AS date, name
+           FROM holidays WHERE holiday_date BETWEEN ? AND ? ORDER BY holiday_date`,
+        [first, last]);
+
+      const rows = employees.map(e => {
+        // The salary is irrelevant to the counts; only the day numbers are read
+        // out, so a placeholder keeps this route from needing one at all.
+        const r = calculateSalary(1, year, month, (byUser.get(e.id) || []).map(rowToRecord));
+        return {
+          id: e.id, name: e.name, department: e.department || '',
+          pl: r.leave.paid,                    // the paid leave, taken
+          a: r.leave.unpaid,                   // full-day leave beyond it
+          hl: r.halfDay.total,                 // half day -- policy still silent
+          wfh: r.wfh.total,
+          cw: r.extraWorking.totalDayValue,    // extra working, in days
+          wfhFree: r.wfh.allowed, wfhExcess: r.wfh.excess,
+          needsAnswer: (r.ignored || []).filter(i => i.needsAnswer).length,
+        };
+      });
+
+      res.set('Cache-Control', 'no-store');
+      res.json({ month: `${year}-${pad(month)}`, daysInMonth: days, weekOff, holidays, rows });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
