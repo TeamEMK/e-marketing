@@ -347,9 +347,12 @@ module.exports = function registerSalaryRoutes(app, deps) {
         [first, last]);
 
       const rows = employees.map(e => {
-        // The salary is irrelevant to the counts; only the day numbers are read
-        // out, so a placeholder keeps this route from needing one at all.
-        const r = calculateSalary(1, year, month, (byUser.get(e.id) || []).map(rowToRecord));
+        // Run the calculator with the month's own length as the salary. That
+        // makes the per-day rate exactly 1, so `netSalary` comes back as the
+        // PAYABLE DAYS -- the register's figure is the Salary Calculator's
+        // answer expressed in days, not a second implementation of it. The two
+        // screens cannot drift apart, and there is a test holding them equal.
+        const r = calculateSalary(days, year, month, (byUser.get(e.id) || []).map(rowToRecord));
         return {
           id: e.id, name: e.name, department: e.department || '',
           pl: r.leave.paid,                    // the paid leave, taken
@@ -358,6 +361,14 @@ module.exports = function registerSalaryRoutes(app, deps) {
           wfh: r.wfh.total,
           cw: r.extraWorking.totalDayValue,    // extra working, in days
           wfhFree: r.wfh.allowed, wfhExcess: r.wfh.excess,
+          // An extra day for a paid leave not taken, and half a day off for
+          // each WFH beyond the free one. The register has to carry both or it
+          // disagrees with the Salary Calculator about the same person.
+          bonusDays: r.leave.unusedPaidLeaves,
+          wfhCutDays: r.wfh.excess * 0.5,
+          // What the calculator makes of this month, in days. The page starts
+          // from this and only moves off it if someone edits P or WO.
+          payableDays: r.netSalary,
           needsAnswer: (r.ignored || []).filter(i => i.needsAnswer).length,
         };
       });

@@ -80,7 +80,19 @@ function prP(row) {
   return Math.max(0, Math.round((PR_DATA.daysInMonth - wo - row.pl - row.a) * 100) / 100);
 }
 
-// PAYABLE DAYS = P + PL + WO + CW − half a day for each HL.
+// PAYABLE DAYS = P + PL + WO + CW + bonus − WFH cut − half a day for each HL.
+//
+// With P and WO left at their defaults this comes to exactly `row.payableDays`,
+// which the SERVER worked out with the same calculateSalary() the Salary
+// Calculator uses — there is a test asserting the two are equal for every
+// person in a month. The arithmetic is repeated here only so that editing P or
+// WO moves the figure; it is not a second opinion.
+//
+// The two pieces that have to come from the server, because they are policy
+// rather than counting: `bonusDays` (an extra day when the free paid leave was
+// not taken) and `wfhCutDays` (half a day for each WFH beyond the free one).
+// Leaving either out is exactly how this page once showed ₹35,000 for somebody
+// the Salary Calculator paid ₹35,583.33.
 //
 // The P + PL + WO + CW part reproduces the accountant's sheet exactly (its five
 // rows all read P + WO + CW, with PL, A, HL and WFH at zero). A is NOT added,
@@ -97,7 +109,8 @@ function prP(row) {
 function prPayable(row) {
   if (PR_TYPED.payable[row.id] != null) return PR_TYPED.payable[row.id];
   const wo = prNum(PR_TYPED.wo[row.id]);
-  return Math.round((prP(row) + row.pl + wo + row.cw - row.hl * 0.5) * 100) / 100;
+  return Math.round((prP(row) + row.pl + wo + row.cw
+    + (row.bonusDays || 0) - (row.wfhCutDays || 0) - row.hl * 0.5) * 100) / 100;
 }
 function prCtc(row) {
   const basic = prNum(PR_TYPED.basic[row.id]);
@@ -123,7 +136,7 @@ function prRender() {
       <td class="pr-c">${row.pl}</td>
       <td class="pr-c${row.a ? ' pr-bad' : ''}">${row.a}</td>
       <td class="pr-c">${hl}</td>
-      <td class="pr-c">${row.wfh}</td>
+      <td class="pr-c">${row.wfh}${row.wfhCutDays ? `<span class="pr-hl" title="${row.wfhExcess} beyond the free one — ${row.wfhCutDays} day off"> −${row.wfhCutDays}</span>` : ''}</td>
       <td class="pr-c">${cell('wo', row, PR_TYPED.wo[row.id], '52px')}</td>
       <td class="pr-c">${row.cw}</td>
       <td class="pr-c pr-pay">${cell('payable', row, prPayable(row), '62px')}</td>
@@ -156,10 +169,10 @@ function prRender() {
       <thead><tr>
         <th>Employee Name</th><th title="Days present = days in month − WO − PL − A. Type over it to change it.">P</th>
         <th title="Paid leave taken">PL</th><th title="Absent — full-day leave beyond the free one">A</th>
-        <th title="Half day leave">HL</th><th title="Work from home days">WFH</th>
+        <th title="Half day leave">HL</th><th title="One free a month; each one beyond that costs half a day">WFH</th>
         <th title="Week off — Sundays plus the last Saturday">WO</th>
         <th title="Compensatory work — approved extra working, in days">CW</th>
-        <th title="P + PL + WO + CW − half a day for each HL">PAYABLE DAYS</th>
+        <th title="P + PL + WO + CW + bonus − WFH cut − half a day per HL. Matches the Salary Calculator.">PAYABLE DAYS</th>
         <th>Basic Salary</th><th title="Basic ÷ days in month × payable days">Monthly CTC</th>
       </tr></thead>
       <tbody>${body}</tbody>
@@ -169,11 +182,12 @@ function prRender() {
       <strong>P = ${r.daysInMonth} − WO − PL − A.</strong> Whatever is left of the month
       once the week offs and the days off come out. A WFH day stays in P — the person
       worked — and so does a half day, because they were there; the half comes off below.
-      <br><strong>Payable days = P + PL + WO + CW − half a day for each HL.</strong>
-      Someone who took nothing lands on ${r.daysInMonth}, a full month. A is not
-      added back — an absent day is the one that is not paid. WFH is shown but neither
-      added nor deducted, because that rule has not been settled.
-      Every P, WO and payable cell can be typed over.
+      <br><strong>Payable days = P + PL + WO + CW + bonus − WFH cut − half a day for each HL.</strong>
+      Someone who took nothing lands on ${r.daysInMonth + 1}: a full month plus one day,
+      because the free paid leave went unused. One WFH day a month is free; each one
+      beyond that costs half a day. A is not added back — an absent day is the one that
+      is not paid. These are the same rules the Salary Calculator applies, and the two
+      pages agree person by person. Every P, WO and payable cell can be typed over.
       Monthly CTC = Basic ÷ ${r.daysInMonth} × payable days.
       Basic salaries stay in this browser only — they are never sent to the server.
     </div>
