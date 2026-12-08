@@ -1798,6 +1798,7 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       #page-salary .sal-tbl td{padding:7px 10px 7px 0;border-bottom:1px solid var(--dk-line,#f1f5f9);color:var(--ink)}
       #page-salary .sal-tbl .sal-r{text-align:right;padding-right:0}
       #page-salary .sal-why{color:var(--ink-soft);font-size:12px}
+      #page-salary .sal-nil td{opacity:.55}
       #page-salary .sal-chips{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 6px}
       #page-salary .sal-chip{font-size:12px;font-weight:600;color:#1e40af;background:#dbeafe;border-radius:10px;padding:3px 9px}
       #page-salary .sal-note{font-size:12.5px;color:var(--ink-soft)}
@@ -1849,6 +1850,16 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       #page-payroll .pr-count{font-size:12px;color:var(--ink-soft);font-weight:600}
       #page-payroll .pr-clear{padding:7px 13px;font-size:12.5px;font-weight:600;border:1.5px solid var(--dk-line,#e2e8f0);border-radius:8px;background:transparent;color:var(--ink-soft);cursor:pointer}
       #page-payroll .pr-clear:hover{background:var(--dk-card-2,#f1f5f9);color:var(--ink)}
+      /* The banded heading row: it is what tells you the sheet reads left to
+         right as a working — plus columns, a total, minus columns, a payable,
+         then the same again in money. */
+      #page-payroll .pr-group th{font-size:9.5px;letter-spacing:.6px;padding:6px 8px 5px;border-bottom:1px solid var(--dk-line,#e2e8f0);background:var(--dk-card-2,#f1f5f9);color:var(--ink-soft)}
+      #page-payroll .pr-group th[colspan]{border-left:1px solid var(--dk-line,#e2e8f0);border-right:1px solid var(--dk-line,#e2e8f0)}
+      #page-payroll .pr-tbl thead tr:nth-child(2) th{top:28px}
+      #page-payroll .pr-sum,#page-payroll .pr-pay,#page-payroll td.pr-sum,#page-payroll td.pr-pay{font-weight:800;background:rgba(79,70,229,.05)}
+      #page-payroll td.pr-sum,#page-payroll td.pr-pay{text-align:center}
+      #page-payroll .pr-good{color:#16a34a;font-weight:700}
+      #page-payroll td.pr-money{text-align:right;white-space:nowrap}
       #page-payroll .pr-sortable{cursor:pointer;user-select:none}
       #page-payroll .pr-sortable:hover{color:var(--accent)}
       #page-payroll .pr-sorted{color:var(--accent)}

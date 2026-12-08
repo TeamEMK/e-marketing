@@ -122,12 +122,16 @@ function salRender(r) {
   const dateChips = arr => arr.map(d => `<span class="sal-chip">${salDay(d)}</span>`).join('');
 
   if (ew.days.length) {
-    html += `<div class="sal-sec"><h3>Extra working</h3><table class="sal-tbl">
+    html += `<div class="sal-sec"><h3>Extra working</h3>
+      <div class="sal-note" style="margin-bottom:8px">Under 3 hours on a date earns nothing; 3 to 6 hours is half a day; above 6 hours is a full day.</div>
+      <table class="sal-tbl">
       <thead><tr><th>Date</th><th>Time worked</th><th>Counted as</th><th class="sal-r">Earned</th></tr></thead><tbody>` +
-      ew.days.map(d => `<tr>
+      ew.days.map(d => `<tr class="${d.kind === 'none' ? 'sal-nil' : ''}">
         <td>${salDay(d.date)}</td>
         <td>${salEsc(d.hours)}</td>
-        <td>${d.kind === 'full' ? 'Full day' : 'Half day'}${d.kind === 'half' ? ' <span class="sal-why">(under 5h)</span>' : ''}</td>
+        <td>${d.kind === 'full' ? 'Full day' : d.kind === 'half' ? 'Half day' : '<span class="sal-why">Nothing</span>'}${
+          d.kind === 'half' ? ' <span class="sal-why">(3–6h)</span>'
+          : d.kind === 'none' ? ' <span class="sal-why">(under 3h)</span>' : ''}</td>
         <td class="sal-r">${salRs(d.amount)}</td></tr>`).join('') +
       `</tbody></table></div>`;
   }

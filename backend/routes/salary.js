@@ -20,8 +20,17 @@ const CONFIG = {
   unpaidLeaveRate: 1,                // each further leave costs a full day's pay
   halfDayRate: 0.5,                  // each half day costs half a day's pay, from the first
   unusedPaidLeaveBonus: true,        // taking no leave pays one extra day
-  extraWorkingFullDayMinutes: 300,   // 5 hours or more on a date is a full day
-  extraWorkingHalfDayValue: 0.5,     // below that, half a day
+  // Extra working, in bands (set by the user on 2026-12-08): under 3 hours on
+  // a date earns nothing at all, 3 to 6 hours is half a day, and ABOVE 6 hours
+  // is a full day. Six hours exactly is still a half day -- the rule is "6 se
+  // uppar", above six.
+  // ⚠️ This replaced a single 5-hour threshold with no lower bound, and it
+  // changes the policy document's own Test 2: that case has a 150-minute entry
+  // which used to earn half a day and now earns nothing, taking its answer
+  // from 38,500 to 37,800.
+  extraWorkingMinMinutes: 180,       // below this, nothing is earned
+  extraWorkingHalfUptoMinutes: 360,  // up to and including this, half a day
+  extraWorkingHalfDayValue: 0.5,
 };
 
 // The calculator's own names. The database spells them differently
@@ -137,9 +146,13 @@ function calculateSalary(monthlySalary, year, month, records = [], config = {}) 
   // ── Extra working ──────────────────────────────────────────────────────
   const extraDays = [...seen[TYPES.EXTRA].entries()].sort((a, b) => a[0].localeCompare(b[0]))
     .map(([date, minutes]) => {
-      const full = minutes >= C.extraWorkingFullDayMinutes;
-      const dayValue = full ? 1 : C.extraWorkingHalfDayValue;
-      return { date, minutes, hours: minToHours(minutes), kind: full ? 'full' : 'half',
+      // A date below the lower band is still listed, with a day value of 0:
+      // somebody who worked two hours and got nothing should be able to see
+      // that it was counted and why it paid nothing.
+      const kind = minutes > C.extraWorkingHalfUptoMinutes ? 'full'
+        : minutes >= C.extraWorkingMinMinutes ? 'half' : 'none';
+      const dayValue = kind === 'full' ? 1 : kind === 'half' ? C.extraWorkingHalfDayValue : 0;
+      return { date, minutes, hours: minToHours(minutes), kind,
                dayValue, amount: round2(dayValue * perDayRate) };
     });
   const extraDayValue = extraDays.reduce((s, d) => s + d.dayValue, 0);
@@ -366,9 +379,11 @@ module.exports = function registerSalaryRoutes(app, deps) {
           // disagrees with the Salary Calculator about the same person.
           bonusDays: r.leave.unusedPaidLeaves,
           wfhCutDays: r.wfh.excess * 0.5,
-          // What the calculator makes of this month, in days. The page starts
-          // from this and only moves off it if someone edits P or WO.
-          payableDays: r.netSalary,
+          halfDayCutDays: r.halfDay.total * 0.5,
+          // The whole month as the calculator sees it, in days. The page lays
+          // its working out column by column and must land back on this: there
+          // is a test holding the two equal for every person.
+          netDays: r.netSalary,
           needsAnswer: (r.ignored || []).filter(i => i.needsAnswer).length,
         };
       });
