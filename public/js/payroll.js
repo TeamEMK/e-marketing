@@ -207,9 +207,13 @@ const prAdvance = row => prNum(PR_TYPED.advance[row.id]);
 // the two cannot render the same cell differently.
 function prMoneyCell(amount, days, cls, unit) {
   if (!days) return '<span class="pr-dim">—</span>';
-  const d = `<span class="pr-days">${days}${unit}</span>`;
-  if (!amount) return d;                      // days known, no salary to price them with
-  return `<span class="${cls}">${prRs(amount)}</span> ${d}`;
+  // No salary yet: the day count is the only thing there is to show, so it
+  // stands in for the money (this is the case prMoneyCell exists for — see
+  // the comment above). Once a salary is typed, show the rupee amount alone:
+  // the day count has its own column now (OT Days / Absent Days / HL Days /
+  // WFH), so repeating it here was clutter, not information.
+  if (!amount) return `<span class="pr-days">${days}${unit}</span>`;
+  return `<span class="${cls}">${prRs(amount)}</span>`;
 }
 
 function prCtc(row) {
