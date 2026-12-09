@@ -10,15 +10,24 @@
 //
 // Everything else on the page is hidden while printing by the @media print
 // block in app.html; the slip itself is the only thing left standing.
+//
+// Design (2026-12-09): replaced with the richer dated-working layout the user
+// supplied, with one change -- the logo is its own file (/img/salary-slip-logo.png,
+// the wordmark the user gave us for this slip) kept separate from
+// /emarketing-logo.png, which is the app's favicon/PWA icon/sidebar brand and
+// used in several other places; overwriting it would have changed all of those
+// too. And nothing on the slip is invented: there is no "Designation"/job-title
+// column anywhere in the ERP, so none is shown, rather than guessing one.
 // ══════════════════════════════════════════════════════
 
 const SLIP_COMPANY = {
-  name: 'e-Marketing.io (A Unit of Jai Marketing)',
-  address: '8/10, Shaheed Amit Bhardwaj Marg, Sector 8,<br>Malviya Nagar, Jaipur, Rajasthan – 307017 (India)',
+  name: 'e-Marketing.io',
+  unit: '(A Unit of Jai Marketing)',
+  address: '8/10, Shaheed Amit Bhardwaj Marg, Sector 8, Malviya Nagar,<br>Jaipur, Rajasthan – 307017 (India)',
   phone: '+91-9602694444',
   email: 'abhishek@e-marketing.io',
   web: 'www.e-marketing.io',
-  logo: '/emarketing-logo.png',
+  logo: '/img/salary-slip-logo.png',
 };
 
 // Rupees in words, Indian system (lakh, crore) — a payslip is not a payslip
@@ -54,91 +63,210 @@ function slipAmountInWords(amount) {
   return s + ' Only';
 }
 
-const slipRs = n => '₹' + Number(n || 0).toLocaleString('en-IN',
-  { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const slipRs = n => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const SLIP_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'];
+const SLIP_MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// "2026-11-29" -> "29 Nov 2026". Built from the string, never through
+// new Date(): parsing a bare date in the browser's zone can move it by a day,
+// which salary.js's own salDay() already works around for the same reason.
+function slipDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+  if (!m) return String(iso || '—');
+  return `${Number(m[3])} ${SLIP_MONTHS_SHORT[Number(m[2]) - 1] || m[2]} ${m[1]}`;
+}
 
 // Build and print. Reads SAL_LAST, so Calculate has to have been pressed.
 function salPrintSlip() {
   const r = SAL_LAST;
   if (!r) return showToast('Calculate a salary first', 'error');
 
-  const d = r.perDayRate;
-  // Earnings and deductions, each already in the result. A line with nothing
-  // in it is left out rather than printed as a zero: a slip is read by the
-  // person it belongs to, and empty rows invite questions that have no answer.
+  const rate = r.perDayRate;
+  const halfRate = rate * (r.halfDay.rate || 0.5);
+  const ym = /^(\d{4})-(\d{2})$/.exec(r.month);
+  const monthName = ym ? `${SLIP_MONTHS[Number(ym[2]) - 1]} ${ym[1]}` : r.month;
+  const monthShort = ym ? `${SLIP_MONTHS_SHORT[Number(ym[2]) - 1]} ${ym[1]}` : r.month;
+  const today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+
+  // ── Additional working, date-wise, with the policy spelt out per row ────
+  // A date that earned nothing is still listed (kind 'none'), so a person who
+  // worked two hours can see it was read and why it paid nothing, rather than
+  // the date silently disappearing.
+  const owRows = (r.extraWorking.days || []).map(d => {
+    const policy = d.kind === 'none' ? 'Under 3 hours — no extra pay'
+      : d.kind === 'half' ? `3–6 hours — half day (0.5 × ₹${slipRs(rate)})`
+      : `Above 6 hours — full day (1 × ₹${slipRs(rate)})`;
+    return `<tr><td>${slipDate(d.date)}</td><td>${salEsc(d.hours)}</td><td>${policy}</td>
+      <td class="num">₹${slipRs(d.amount)}</td></tr>`;
+  });
+
+  // ── Attendance adjustments summary (WFH / full-day leave / half-day) ────
+  // Each row only when there is something to report, never a zero row kept
+  // just to fill the table.
+  const attnRows = [];
+  if (r.wfh.total) attnRows.push(`<tr>
+      <td>Work from Home (WFH)</td>
+      <td class="center">${r.wfh.total} day${r.wfh.total === 1 ? '' : 's'}</td>
+      <td class="center">${r.wfh.allowed} day${r.wfh.allowed === 1 ? '' : 's'}</td>
+      <td class="center">${r.wfh.excess ? `${r.wfh.excess} × half day` : '—'}</td>
+      <td class="num">${r.wfh.deduction ? '−₹' + slipRs(r.wfh.deduction) : '—'}</td></tr>`);
+  if (r.leave.total) attnRows.push(`<tr>
+      <td>Full-Day Leave</td>
+      <td class="center">${r.leave.total} day${r.leave.total === 1 ? '' : 's'}</td>
+      <td class="center">${r.leave.paid} day${r.leave.paid === 1 ? '' : 's'} (paid)</td>
+      <td class="center">${r.leave.unpaid ? `${r.leave.unpaid} × full day` : '—'}</td>
+      <td class="num">${r.leave.deduction ? '−₹' + slipRs(r.leave.deduction) : '—'}</td></tr>`);
+  if (r.halfDay.total) attnRows.push(`<tr>
+      <td>Half-Day Leave</td>
+      <td class="center">${r.halfDay.total} day${r.halfDay.total === 1 ? '' : 's'}</td>
+      <td class="center">0 days</td>
+      <td class="center">${r.halfDay.total} × half day</td>
+      <td class="num">${r.halfDay.deduction ? '−₹' + slipRs(r.halfDay.deduction) : '—'}</td></tr>`);
+
+  // ── Earnings and deductions ──────────────────────────────────────────
   const earnings = [
-    ['Basic salary', `${r.totalDays} days`, r.monthlySalary],
-    r.extraWorking.amount && ['Extra working', `${r.extraWorking.totalDayValue} day(s) over ${r.extraWorking.days.filter(x => x.dayValue).length} date(s)`, r.extraWorking.amount],
-    r.leave.bonus && ['Unused paid leave', `${r.leave.unusedPaidLeaves} day(s)`, r.leave.bonus],
+    ['Fixed Monthly Salary', '', r.monthlySalary],
+    r.extraWorking.amount && ['Additional Work Earnings',
+      `(${r.extraWorking.totalDayValue} × ₹${slipRs(rate)})`, r.extraWorking.amount],
+    r.leave.bonus && ['Unused Paid Leave Bonus', `(1 × ₹${slipRs(rate)})`, r.leave.bonus],
   ].filter(Boolean);
 
   const deductions = [
-    r.leave.deduction && ['Unpaid leave', `${r.leave.unpaid} day(s) of ${r.leave.total}`, r.leave.deduction],
-    r.halfDay.deduction && ['Half day leave', `${r.halfDay.total} half day(s)`, r.halfDay.deduction],
-    r.wfh.deduction && ['Work from home', `${r.wfh.excess} day(s) beyond the ${r.wfh.allowed} free`, r.wfh.deduction],
+    r.leave.deduction && ['Unpaid Full-Day Leave',
+      `(${r.leave.unpaid} × ₹${slipRs(rate)})`, r.leave.deduction],
+    r.wfh.deduction && ['WFH Salary Adjustment',
+      `(${r.wfh.excess} × ₹${slipRs(halfRate)})`, r.wfh.deduction],
+    r.halfDay.deduction && ['Half-Day Leave Deduction',
+      `(${r.halfDay.total} × ₹${slipRs(halfRate)})`, r.halfDay.deduction],
   ].filter(Boolean);
 
   const sum = rows => rows.reduce((s, x) => s + x[2], 0);
   const grossEarnings = sum(earnings), totalDeductions = sum(deductions);
+  const moneyRow = ([label, note, amt]) => `<tr>
+      <td>${label}${note ? `<span class="detail">${note}</span>` : ''}</td>
+      <td class="num">${slipRs(amt)}</td></tr>`;
 
-  const row = ([label, note, amt]) => `<tr>
-      <td>${label}${note ? `<span class="n">${note}</span>` : ''}</td>
-      <td class="a">${slipRs(amt)}</td></tr>`;
-  const blanks = n => '<tr class="pad"><td></td><td></td></tr>'.repeat(Math.max(0, n));
-  const pad = Math.max(earnings.length, deductions.length);
-
-  const M = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-  const ym = /^(\d{4})-(\d{2})$/.exec(r.month);
-  const monthName = ym ? `${M[Number(ym[2]) - 1]} ${ym[1]}` : r.month;
-  const today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  const needsAnswer = (r.ignored || []).filter(i => i.needsAnswer).length;
 
   document.getElementById('salSlip').innerHTML = `
-    <div class="slip-page">
-      <table class="slip-hdr"><tr>
-        <td class="logo"><img src="${SLIP_COMPANY.logo}" alt=""></td>
-        <td class="co">
-          <strong>${SLIP_COMPANY.name}</strong><br>
-          ${SLIP_COMPANY.address}<br>
-          Phone: ${SLIP_COMPANY.phone} &nbsp;·&nbsp; ${SLIP_COMPANY.email}<br>
-          ${SLIP_COMPANY.web}
-        </td>
-      </tr></table>
+    <main class="slip">
 
-      <h1>Salary Slip</h1>
-      <div class="period">For the month of ${monthName}</div>
+      <header>
+        <div class="brand">
+          <img class="brand-logo" src="${SLIP_COMPANY.logo}" alt="e-Marketing">
+          <strong>${SLIP_COMPANY.unit}</strong>
+          <div class="address">
+            ${SLIP_COMPANY.address}<br>
+            Phone ${SLIP_COMPANY.phone} · ${SLIP_COMPANY.email} · ${SLIP_COMPANY.web}
+          </div>
+        </div>
+        <div class="period">
+          <h2>SALARY SLIP</h2>
+          For the month of <strong>${monthName}</strong>
+        </div>
+      </header>
 
-      <table class="slip-meta">
-        <tr><th>Employee name</th><td>${salEsc(r.employee.name)}</td>
-            <th>Employee ID</th><td>${r.employee.id}</td></tr>
-        <tr><th>Days in month</th><td>${r.totalDays}</td>
-            <th>Per day rate</th><td>${slipRs(d)}</td></tr>
-      </table>
+      <section>
+        <h3>EMPLOYEE DETAILS</h3>
+        <table class="employee">
+          <tr>
+            <th>Employee Name</th><td>${salEsc(r.employee.name)}</td>
+            <th>Employee ID</th><td>${r.employee.id}</td>
+          </tr>
+          <tr>
+            <th>Department</th><td>${r.employee.department ? salEsc(r.employee.department) : '—'}</td>
+            <th>Date of Joining</th><td>${r.employee.joiningDate ? slipDate(r.employee.joiningDate) : '—'}</td>
+          </tr>
+          <tr>
+            <th>Salary Period</th>
+            <td colspan="3">1 ${monthShort} – ${r.totalDays} ${monthShort}</td>
+          </tr>
+        </table>
+      </section>
 
-      <table class="slip-main">
-        <thead><tr><th>Earnings</th><th class="a">Amount</th></tr></thead>
-        <tbody>${earnings.map(row).join('')}${blanks(pad - earnings.length)}</tbody>
-        <tfoot><tr><td>Gross earnings</td><td class="a">${slipRs(grossEarnings)}</td></tr></tfoot>
-      </table>
+      <section>
+        <h3>SALARY BASIS</h3>
+        <table class="basis">
+          <tr>
+            <th>Fixed Monthly Salary</th><th>Calendar Days in Month</th><th>Per-Day Rate</th>
+          </tr>
+          <tr class="value">
+            <td>₹${slipRs(r.monthlySalary)}</td><td>${r.totalDays}</td><td>₹${slipRs(rate)}</td>
+          </tr>
+          <tr><td colspan="3" class="center note">
+            Daily rate = ₹${slipRs(r.monthlySalary)} ÷ ${r.totalDays} days = ₹${slipRs(rate)}
+            &nbsp;|&nbsp; Half-day rate = ₹${slipRs(halfRate)}
+          </td></tr>
+        </table>
+      </section>
 
-      <table class="slip-main">
-        <thead><tr><th>Deductions</th><th class="a">Amount</th></tr></thead>
-        <tbody>${deductions.length ? deductions.map(row).join('') : '<tr><td class="none">No deductions this month</td><td class="a">—</td></tr>'}${blanks(pad - Math.max(1, deductions.length))}</tbody>
-        <tfoot><tr><td>Total deductions</td><td class="a">${slipRs(totalDeductions)}</td></tr></tfoot>
-      </table>
+      ${owRows.length ? `
+      <section>
+        <h3>ADDITIONAL WORKING (DATE-WISE)</h3>
+        <table>
+          <colgroup><col style="width:20%"><col style="width:15%"><col style="width:47%"><col style="width:18%"></colgroup>
+          <tr><th>Date</th><th>Duration</th><th>Policy / Calculation</th><th class="num">Earnings</th></tr>
+          ${owRows.join('')}
+          <tr class="total"><td colspan="3">Total Additional Working</td><td class="num">₹${slipRs(r.extraWorking.amount)}</td></tr>
+        </table>
+      </section>` : ''}
 
-      <table class="slip-net">
-        <tr><td>Net salary payable</td><td class="a">${slipRs(r.netSalary)}</td></tr>
-        <tr class="words"><td colspan="2">${slipAmountInWords(r.netSalary)}</td></tr>
-      </table>
+      ${attnRows.length ? `
+      <section>
+        <h3>ATTENDANCE ADJUSTMENTS (SUMMARY)</h3>
+        <table>
+          <colgroup><col style="width:30%"><col style="width:13%"><col style="width:16%"><col style="width:22%"><col style="width:19%"></colgroup>
+          <tr><th>Category</th><th class="center">Taken</th><th class="center">Free</th><th class="center">Chargeable</th><th class="num">Amount (₹)</th></tr>
+          ${attnRows.join('')}
+          <tr><td colspan="5" class="note">
+            One paid leave per month is free. One WFH day per month is free. Each additional WFH day is charged at half a day.
+          </td></tr>
+        </table>
+      </section>` : ''}
 
-      ${(r.ignored || []).filter(i => i.needsAnswer).length
-        ? `<div class="slip-note">Note: ${(r.ignored || []).filter(i => i.needsAnswer).length} record(s) for this month could not be read and are not included.</div>` : ''}
-
-      <div class="slip-foot">
-        <div>Generated on ${today}</div>
-        <div>This is a computer-generated salary slip and does not require a signature.</div>
+      <div class="split">
+        <section>
+          <h3>EARNINGS</h3>
+          <table>
+            <colgroup><col style="width:63%"><col style="width:37%"></colgroup>
+            <tr><th>Particulars</th><th class="num">Amount (₹)</th></tr>
+            ${earnings.map(moneyRow).join('')}
+            <tr class="total"><td>Gross Earnings</td><td class="num">₹${slipRs(grossEarnings)}</td></tr>
+          </table>
+        </section>
+        <section>
+          <h3>DEDUCTIONS</h3>
+          <table>
+            <colgroup><col style="width:63%"><col style="width:37%"></colgroup>
+            <tr><th>Particulars</th><th class="num">Amount (₹)</th></tr>
+            ${deductions.length ? deductions.map(moneyRow).join('') : '<tr><td class="note">No deductions this month</td><td class="num">—</td></tr>'}
+            <tr class="total"><td>Total Deductions</td><td class="num">₹${slipRs(totalDeductions)}</td></tr>
+          </table>
+        </section>
       </div>
-    </div>`;
+
+      <div class="net">
+        <div class="net-main">
+          <span>NET SALARY PAYABLE</span>
+          <span>₹${slipRs(r.netSalary)}</span>
+        </div>
+        <div class="words"><strong>Amount in Words:</strong> ${slipAmountInWords(r.netSalary)}.</div>
+      </div>
+
+      ${needsAnswer ? `<div class="note warn">Note: ${needsAnswer} record(s) for this month could not be read and are not included above.</div>` : ''}
+
+      <footer>
+        <div>
+          <strong>Date of Issue:</strong> ${today}<br>
+          <em>This is a computer-generated salary slip and does not require a signature.</em>
+        </div>
+        <div class="sign">
+          <div class="sign-line"><strong>For ${SLIP_COMPANY.name}</strong><br> ${SLIP_COMPANY.unit}</div>
+        </div>
+      </footer>
+
+    </main>`;
 
   // The print dialog is the download: every desktop browser offers "Save as
   // PDF" as a destination there, and phones offer it under Print.

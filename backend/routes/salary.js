@@ -419,7 +419,8 @@ module.exports = function registerSalaryRoutes(app, deps) {
       // Same test as the dropdown, so a client-portal id typed into the query
       // string cannot be "paid" either.
       const [[emp]] = await db.query(
-        `SELECT id, name FROM users WHERE id = ? AND role <> 'client' AND client_id IS NULL`,
+        `SELECT id, name, department, DATE_FORMAT(joining_date, '%Y-%m-%d') AS joining_date
+           FROM users WHERE id = ? AND role <> 'client' AND client_id IS NULL`,
         [userId]);
       if (!emp) return res.status(404).json({ error: 'No such employee' });
 
@@ -439,7 +440,13 @@ module.exports = function registerSalaryRoutes(app, deps) {
 
       const result = calculateSalary(monthlySalary, year, month, rows.map(rowToRecord));
       res.set('Cache-Control', 'no-store');
-      res.json({ employee: { id: emp.id, name: emp.name }, recordsRead: rows.length, ...result });
+      res.json({
+        // department and joining_date are for the salary slip's header only
+        // (there is no job-title/"designation" column anywhere in the ERP, so
+        // the slip does not show one rather than inventing a value).
+        employee: { id: emp.id, name: emp.name, department: emp.department || null, joiningDate: emp.joining_date || null },
+        recordsRead: rows.length, ...result,
+      });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
