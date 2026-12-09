@@ -78,8 +78,24 @@ async function salCalculate() {
     out.innerHTML = `<div class="sal-warn">${salEsc(r.error)}</div>`;
     return;
   }
+  // Extra pay and an advance may have been entered against this same person
+  // and month on the Payroll Register (prExtraFor, payroll.js). They are kept
+  // in the browser only, same as a Register salary, so this reads the current
+  // value rather than anything the calculator itself tracks.
+  r.registerExtra = (typeof prExtraFor === 'function') ? prExtraFor(empId, r.month) : { amount: 0, reason: '', advance: 0 };
   SAL_LAST = r;
   salRender(r);
+}
+
+// The Salary Calculator's own net salary covers leave/WFH/overtime only --
+// extra pay and an advance are a Payroll Register concept layered on top at
+// display time, the same way prCtc() in payroll.js layers them onto its own
+// earned/payable total. Every place this page shows "the net" must go through
+// this one function, or the header, the footer line, the copied text and the
+// printed slip could each show a different number for the same month.
+function salNetWithExtra(r) {
+  const ex = r.registerExtra || { amount: 0, advance: 0 };
+  return Math.round((r.netSalary + (ex.amount || 0) - (ex.advance || 0)) * 100) / 100;
 }
 
 function salRender(r) {
@@ -91,6 +107,8 @@ function salRender(r) {
     </div>`;
 
   const ew = r.extraWorking, wfh = r.wfh, lv = r.leave;
+  const reg = r.registerExtra || { amount: 0, reason: '', advance: 0 };
+  const netFinal = salNetWithExtra(r);
 
   let html = `
     <div class="sal-card">
@@ -101,7 +119,7 @@ function salRender(r) {
         </div>
         <div class="sal-net">
           <div class="sal-net-label">Net salary</div>
-          <div class="sal-net-amt">${salRs(r.netSalary)}</div>
+          <div class="sal-net-amt">${salRs(netFinal)}</div>
         </div>
       </div>
 
@@ -109,12 +127,14 @@ function salRender(r) {
         ${line('Base salary', '', r.monthlySalary, '')}
         ${ew.amount ? line('Extra working', `${ew.totalDayValue} day${ew.totalDayValue === 1 ? '' : 's'} earned over ${ew.days.length} date${ew.days.length === 1 ? '' : 's'}`, ew.amount, '+') : ''}
         ${lv.bonus ? line('Unused paid leave', `${lv.unusedPaidLeaves} paid leave not taken`, lv.bonus, '+') : ''}
+        ${reg.amount ? line('Extra pay', reg.reason || 'entered on the Payroll Register, no reason recorded', reg.amount, '+') : ''}
         ${wfh.deduction ? line('Work from home', `${wfh.total} day${wfh.total === 1 ? '' : 's'}, ${wfh.allowed} free — ${wfh.excess} at half pay`, wfh.deduction, '-') : ''}
         ${lv.deduction ? line('Unpaid leave', `${lv.total} leave${lv.total === 1 ? '' : 's'}, ${lv.paid} paid — ${lv.unpaid} unpaid`, lv.deduction, '-') : ''}
         ${r.halfDay && r.halfDay.deduction ? line('Half day leave', `${r.halfDay.total} half day${r.halfDay.total === 1 ? '' : 's'}, half a day's pay each`, r.halfDay.deduction, '-') : ''}
+        ${reg.advance ? line('Advance', 'entered on the Payroll Register', reg.advance, '-') : ''}
         <div class="sal-line sal-total">
           <div class="sal-line-l"><span class="sal-line-label">Net salary</span></div>
-          <div class="sal-line-a">${salRs(r.netSalary)}</div>
+          <div class="sal-line-a">${salRs(netFinal)}</div>
         </div>
       </div>`;
 
@@ -153,6 +173,13 @@ function salRender(r) {
       <div class="sal-note">Half a day's pay each, from the first one — there is no free half day.</div></div>`;
   }
 
+  // ── Extra pay with no reason: flagged here too, not just on the Register ──
+  if (reg.amount && !reg.reason) {
+    html += `<div class="sal-warn">
+      <strong>${salRs(reg.amount)} of extra pay has no reason recorded.</strong>
+      It is still included in this total. Add a reason on the Payroll Register.</div>`;
+  }
+
   // ── Anything unusable, with the reason ───────────────────────────────
   const needs = (r.ignored || []).filter(i => i.needsAnswer);
   if (needs.length) {
@@ -179,10 +206,13 @@ function salCopy() {
   L.push(`Per day            ${salRs(r.perDayRate)}  (${r.totalDays} days)`);
   if (r.extraWorking.amount) L.push(`Extra working    + ${salRs(r.extraWorking.amount)}  (${r.extraWorking.totalDayValue} day${r.extraWorking.totalDayValue === 1 ? '' : 's'})`);
   if (r.leave.bonus) L.push(`Unused leave     + ${salRs(r.leave.bonus)}`);
+  const reg = r.registerExtra || { amount: 0, reason: '', advance: 0 };
+  if (reg.amount) L.push(`Extra pay        + ${salRs(reg.amount)}  (${reg.reason || 'no reason recorded'})`);
   if (r.wfh.deduction) L.push(`WFH over limit   − ${salRs(r.wfh.deduction)}  (${r.wfh.excess} day${r.wfh.excess === 1 ? '' : 's'})`);
   if (r.leave.deduction) L.push(`Unpaid leave     − ${salRs(r.leave.deduction)}  (${r.leave.unpaid} leave${r.leave.unpaid === 1 ? '' : 's'})`);
   if (r.halfDay && r.halfDay.deduction) L.push(`Half day leave   − ${salRs(r.halfDay.deduction)}  (${r.halfDay.total} half day${r.halfDay.total === 1 ? '' : 's'})`);
-  L.push(`NET SALARY         ${salRs(r.netSalary)}`);
+  if (reg.advance) L.push(`Advance          − ${salRs(reg.advance)}`);
+  L.push(`NET SALARY         ${salRs(salNetWithExtra(r))}`);
   const needs = (r.ignored || []).filter(i => i.needsAnswer);
   if (needs.length) {
     L.push('');

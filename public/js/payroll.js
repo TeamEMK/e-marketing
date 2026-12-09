@@ -50,6 +50,21 @@ function prLoadExtra(month) {
   }
   return { extra, reason, advance };
 }
+
+// A single person's extra pay / advance for one month, read straight from
+// localStorage. This is what lets the Salary Calculator and the salary slip
+// show an amount entered on the Payroll Register, without either page
+// depending on the other having been opened first in this session — PR_TYPED
+// only exists once the Register itself has loaded; the key in localStorage
+// does not.
+function prExtraFor(userId, month) {
+  const row = (prAllExtra()[month] || {})[userId];
+  return {
+    amount: row ? prNum(row.amount) : 0,
+    reason: row ? String(row.reason || '').trim() : '',
+    advance: row ? prNum(row.advance) : 0,
+  };
+}
 function prSaveExtra() {
   try {
     const all = prAllExtra();

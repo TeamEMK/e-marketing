@@ -125,11 +125,19 @@ function salPrintSlip() {
       <td class="num">${r.halfDay.deduction ? '−₹' + slipRs(r.halfDay.deduction) : '—'}</td></tr>`);
 
   // ── Earnings and deductions ──────────────────────────────────────────
+  // Extra Pay / Advance are not part of the Salary Calculator's own math at
+  // all -- they are a Payroll Register concept (prExtraFor, payroll.js),
+  // layered on here exactly the way the Register's own prCtc() layers them
+  // onto its earned/payable total, so the slip matches what the Register
+  // would show for the same person and month.
+  const reg = r.registerExtra || { amount: 0, reason: '', advance: 0 };
+
   const earnings = [
     ['Fixed Monthly Salary', '', r.monthlySalary],
     r.extraWorking.amount && ['Additional Work Earnings',
       `(${r.extraWorking.totalDayValue} × ₹${slipRs(rate)})`, r.extraWorking.amount],
     r.leave.bonus && ['Unused Paid Leave Bonus', `(1 × ₹${slipRs(rate)})`, r.leave.bonus],
+    reg.amount && ['Extra Pay', reg.reason || 'No reason recorded on the Payroll Register', reg.amount],
   ].filter(Boolean);
 
   const deductions = [
@@ -139,15 +147,18 @@ function salPrintSlip() {
       `(${r.wfh.excess} × ₹${slipRs(halfRate)})`, r.wfh.deduction],
     r.halfDay.deduction && ['Half-Day Leave Deduction',
       `(${r.halfDay.total} × ₹${slipRs(halfRate)})`, r.halfDay.deduction],
+    reg.advance && ['Advance', 'Entered on the Payroll Register', reg.advance],
   ].filter(Boolean);
 
   const sum = rows => rows.reduce((s, x) => s + x[2], 0);
   const grossEarnings = sum(earnings), totalDeductions = sum(deductions);
+  const netPayable = (typeof salNetWithExtra === 'function') ? salNetWithExtra(r) : r.netSalary;
   const moneyRow = ([label, note, amt]) => `<tr>
       <td>${label}${note ? `<span class="detail">${note}</span>` : ''}</td>
       <td class="num">${slipRs(amt)}</td></tr>`;
 
   const needsAnswer = (r.ignored || []).filter(i => i.needsAnswer).length;
+  const extraNoReason = reg.amount > 0 && !reg.reason;
 
   document.getElementById('salSlip').innerHTML = `
     <main class="slip">
@@ -249,12 +260,13 @@ function salPrintSlip() {
       <div class="net">
         <div class="net-main">
           <span>NET SALARY PAYABLE</span>
-          <span>₹${slipRs(r.netSalary)}</span>
+          <span>₹${slipRs(netPayable)}</span>
         </div>
-        <div class="words"><strong>Amount in Words:</strong> ${slipAmountInWords(r.netSalary)}.</div>
+        <div class="words"><strong>Amount in Words:</strong> ${slipAmountInWords(netPayable)}.</div>
       </div>
 
       ${needsAnswer ? `<div class="note warn">Note: ${needsAnswer} record(s) for this month could not be read and are not included above.</div>` : ''}
+      ${extraNoReason ? `<div class="note warn">Note: ₹${slipRs(reg.amount)} of extra pay above has no reason recorded on the Payroll Register.</div>` : ''}
 
       <footer>
         <div>
