@@ -12222,10 +12222,6 @@ app.get('/api/attendance/devices', requireAuth, async (req, res) => {
 // is authenticated by X-Sync-Key, checked inside the module.
 require('./backend/routes/attendance-sync')(app, { db, requireAuth, requireAdmin });
 
-// Matrix COSEC attendance machine talking to us directly (no office PC in
-// the middle). Authenticated by a secret path segment, checked inside.
-require('./backend/routes/attendance-cosec')(app, { db });
-
 app.get('/api/holidays', requireAuth, async (req, res) => {
   try {
     const [rows] = await db.query(`
