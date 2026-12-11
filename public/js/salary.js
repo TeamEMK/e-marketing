@@ -131,7 +131,7 @@ function salRender(r) {
         ${wfh.deduction ? line('Work from home', `${wfh.total} day${wfh.total === 1 ? '' : 's'}, ${wfh.allowed} free — ${wfh.excess} at half pay`, wfh.deduction, '-') : ''}
         ${lv.deduction ? line('Unpaid leave', `${lv.total} leave${lv.total === 1 ? '' : 's'}, ${lv.paid} paid — ${lv.unpaid} unpaid`, lv.deduction, '-') : ''}
         ${r.halfDay && r.halfDay.deduction ? line('Half day leave', `${r.halfDay.total} half day${r.halfDay.total === 1 ? '' : 's'}, half a day's pay each`, r.halfDay.deduction, '-') : ''}
-        ${reg.advance ? line('Advance', 'entered on the Payroll Register', reg.advance, '-') : ''}
+        ${reg.advance ? line('Advance', reg.advanceReason || 'entered on the Payroll Register, no reason recorded', reg.advance, '-') : ''}
         <div class="sal-line sal-total">
           <div class="sal-line-l"><span class="sal-line-label">Net salary</span></div>
           <div class="sal-line-a">${salRs(netFinal)}</div>
@@ -211,7 +211,7 @@ function salCopy() {
   if (r.wfh.deduction) L.push(`WFH over limit   − ${salRs(r.wfh.deduction)}  (${r.wfh.excess} day${r.wfh.excess === 1 ? '' : 's'})`);
   if (r.leave.deduction) L.push(`Unpaid leave     − ${salRs(r.leave.deduction)}  (${r.leave.unpaid} leave${r.leave.unpaid === 1 ? '' : 's'})`);
   if (r.halfDay && r.halfDay.deduction) L.push(`Half day leave   − ${salRs(r.halfDay.deduction)}  (${r.halfDay.total} half day${r.halfDay.total === 1 ? '' : 's'})`);
-  if (reg.advance) L.push(`Advance          − ${salRs(reg.advance)}`);
+  if (reg.advance) L.push(`Advance          − ${salRs(reg.advance)}  (${reg.advanceReason || 'no reason recorded'})`);
   L.push(`NET SALARY         ${salRs(salNetWithExtra(r))}`);
   const needs = (r.ignored || []).filter(i => i.needsAnswer);
   if (needs.length) {

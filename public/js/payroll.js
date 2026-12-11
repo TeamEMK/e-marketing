@@ -13,7 +13,7 @@
 // ══════════════════════════════════════════════════════
 
 let PR_DATA = null;                  // the last /register response
-let PR_TYPED = { p: {}, wo: {}, basic: {}, payable: {}, extra: {}, reason: {}, advance: {} };
+let PR_TYPED = { p: {}, wo: {}, basic: {}, payable: {}, extra: {}, reason: {}, advance: {}, advanceReason: {} };
 
 const prEsc = s => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -44,11 +44,12 @@ function prAllExtra() {
 }
 function prLoadExtra(month) {
   const m = prAllExtra()[month] || {};
-  const extra = {}, reason = {}, advance = {};
+  const extra = {}, reason = {}, advance = {}, advanceReason = {};
   for (const id of Object.keys(m)) {
     extra[id] = m[id].amount; reason[id] = m[id].reason; advance[id] = m[id].advance;
+    advanceReason[id] = m[id].advanceReason;
   }
-  return { extra, reason, advance };
+  return { extra, reason, advance, advanceReason };
 }
 
 // A single person's extra pay / advance for one month, read straight from
@@ -63,6 +64,7 @@ function prExtraFor(userId, month) {
     amount: row ? prNum(row.amount) : 0,
     reason: row ? String(row.reason || '').trim() : '',
     advance: row ? prNum(row.advance) : 0,
+    advanceReason: row ? String(row.advanceReason || '').trim() : '',
   };
 }
 function prSaveExtra() {
@@ -71,9 +73,10 @@ function prSaveExtra() {
     const m = {};
     const ids = new Set([...Object.keys(PR_TYPED.extra), ...Object.keys(PR_TYPED.advance)]);
     for (const id of ids) {
-      const amount = PR_TYPED.extra[id], reason = PR_TYPED.reason[id], advance = PR_TYPED.advance[id];
-      if (prNum(amount) > 0 || prNum(advance) > 0 || String(reason || '').trim()) {
-        m[id] = { amount, reason, advance };
+      const amount = PR_TYPED.extra[id], reason = PR_TYPED.reason[id], advance = PR_TYPED.advance[id],
+            advanceReason = PR_TYPED.advanceReason[id];
+      if (prNum(amount) > 0 || prNum(advance) > 0 || String(reason || '').trim() || String(advanceReason || '').trim()) {
+        m[id] = { amount, reason, advance, advanceReason };
       }
     }
     if (Object.keys(m).length) all[PR_DATA.month] = m; else delete all[PR_DATA.month];
@@ -106,7 +109,7 @@ async function prLoad() {
   // was typed for that person last time.
   const kept = prLoadExtra(r.month);
   PR_TYPED = { p: {}, wo: {}, basic: prLoadSalaries(), payable: {},
-               extra: kept.extra, reason: kept.reason, advance: kept.advance };
+               extra: kept.extra, reason: kept.reason, advance: kept.advance, advanceReason: kept.advanceReason };
   for (const row of r.rows) PR_TYPED.wo[row.id] = r.weekOff.total;
   prRender();
 }
@@ -190,6 +193,14 @@ const prReason = row => String(PR_TYPED.reason[row.id] || '').trim();
 // this page must not let through quietly.
 const prNeedsReason = row => prExtra(row) > 0 && !prReason(row);
 
+// Advance has the same rule, with its own reason -- a cash advance and a flat
+// extra pay against the same person in the same month are different things,
+// and one reason field shared between them would overwrite whichever was
+// typed second.
+const prAdvanceReason = row => String(PR_TYPED.advanceReason[row.id] || '').trim();
+const prAdvanceNeedsReason = row => prAdvance(row) > 0 && !prAdvanceReason(row);
+const prAnyNeedsReason = row => prNeedsReason(row) || prAdvanceNeedsReason(row);
+
 // The money half of the working. Every piece is a day count turned into rupees
 // at the same per-day rate, so the columns can be read down and checked by hand.
 const prRate = row => prNum(PR_TYPED.basic[row.id]) / PR_DATA.daysInMonth;
@@ -251,7 +262,7 @@ const PR_SHOW = {
   filled: ['Only rows with a salary', r => prNum(PR_TYPED.basic[r.id]) > 0 || prExtra(r) > 0],
   blank: ['Only rows with no salary yet', r => !prNum(PR_TYPED.basic[r.id]) && !prExtra(r)],
   extra: ['Only rows with extra pay', r => prExtra(r) > 0],
-  noreason: ['Only extra pay with no reason', prNeedsReason],
+  noreason: ['Only extra pay or advance with no reason', prAnyNeedsReason],
 };
 
 // What each sortable column holds, so sorting reads the SHOWN value rather
@@ -320,6 +331,15 @@ function prRender() {
        value="${prEsc(PR_TYPED.reason[row.id] || '')}"
        oninput="prType('reason',${row.id},this.value)">`;
 
+  // Same rule as Extra Pay's reason box, its own field -- an advance and a
+  // flat extra pay against the same person in the same month must not share
+  // one box, or typing the second overwrites the first.
+  const advanceReasonCell = row => `<input class="pr-in pr-in-text${prAdvanceNeedsReason(row) ? ' pr-missing' : ''}"
+       placeholder="${prAdvance(row) > 0 ? 'Reason required' : '—'}"
+       title="${prAdvance(row) > 0 ? 'Say why this advance was given' : 'Only needed when there is an advance'}"
+       value="${prEsc(PR_TYPED.advanceReason[row.id] || '')}"
+       oninput="prType('advanceReason',${row.id},this.value)">`;
+
   const shown = prVisible();
   const body = shown.map(row => {
     const flag = row.needsAnswer
@@ -356,6 +376,7 @@ function prRender() {
       <td class="pr-c pr-money" title="${row.a} absent day(s), a full day's pay each">${money(prAbsentCut(row), row.a, 'pr-bad', 'd')}</td>
       <td class="pr-c pr-money" title="${row.hl} half day(s), half a day's pay each">${money(prHalfCut(row), row.hl, 'pr-bad', ' HL')}</td>
       <td class="pr-c">${cell('advance', row, PR_TYPED.advance[row.id], '84px')}</td>
+      <td class="pr-c pr-advance-reason">${advanceReasonCell(row)}</td>
       <td class="pr-c">${cell('extra', row, PR_TYPED.extra[row.id], '84px')}</td>
       <td class="pr-c pr-reason">${reasonCell(row)}</td>
       <td class="pr-c pr-ctc">${prCtc(row) ? prRs(prCtc(row)) : '<span class="pr-dim">—</span>'}</td>
@@ -369,7 +390,7 @@ function prRender() {
   // The missing-reason check deliberately covers EVERY row, filtered out or
   // not: payroll is one document, and a problem must not be hideable behind a
   // filter.
-  const missing = r.rows.filter(prNeedsReason);
+  const missing = r.rows.filter(prAnyNeedsReason);
   const filtered = shown.length !== r.rows.length;
 
   const depts = [...new Set(r.rows.map(x => x.department).filter(Boolean))].sort();
@@ -418,7 +439,7 @@ function prRender() {
         <th colspan="4">Other days</th>
         <th rowspan="2" class="pr-pay pr-sortable" title="Same as TOTAL DAYS by default -- WFH no longer reduces it, see WFH Amount. Overridable on its own. Click to sort." onclick="prSort('payable')">PAYABLE<br>DAYS</th>
         <th colspan="3">Money earned  ( + )</th>
-        <th colspan="4">Money deducted  ( − )</th>
+        <th colspan="5">Money deducted  ( − )</th>
         <th colspan="2">Extra pay  ( + )</th>
         <th rowspan="2" class="pr-ctc pr-sortable" title="Earned + CW + extra pay − WFH − absent − half day − advance. Click to sort." onclick="prSort('ctc')">MONTHLY<br>CTC</th>
       </tr>
@@ -440,6 +461,7 @@ function prRender() {
         ${th('a', 'Absent Amount', 'A full day\'s pay for each absent day. Click to sort.')}
         ${th('hl', 'HL Amount', 'Half a day\'s pay for each half day. Click to sort.')}
         ${th('advance', 'Advance', 'Cash already taken against this month. Type it in. Click to sort.')}
+        <th title="Required whenever there is an advance">Advance Reason</th>
         ${th('extra', 'Extra Pay', 'A flat amount on top — a bonus, an incentive, an arrear. Not per day. Click to sort.')}
         <th title="Required whenever there is extra pay">Reason</th>
       </tr></thead>
@@ -460,8 +482,8 @@ function prRender() {
       above 6 hours a full day. One WFH day a month is free; each one beyond that
       costs half a day. A half day costs half a day's pay.
       <br>These are the same rules the Salary Calculator applies, and the two pages agree
-      person by person. P, WO and payable can be typed over. Extra pay needs a reason
-      before the CSV will download. Basic salaries stay in this browser and carry to the
+      person by person. P, WO and payable can be typed over. Extra pay and advance each need
+      their own reason before the CSV will download. Basic salaries stay in this browser and carry to the
       next month; extra pay and advance are kept against this month alone. Nothing here
       is ever sent to the server.
     </div>
@@ -479,8 +501,8 @@ function prRender() {
     </div>
 
     <div id="prMissing" class="pr-warn" style="display:${missing.length ? 'block' : 'none'}">
-      <strong><span id="prMissingN">${missing.length}</span> row(s) have extra pay with no reason.</strong>
-      Write why the money is being paid. The CSV will not download until every one has a reason.
+      <strong><span id="prMissingN">${missing.length}</span> row(s) have extra pay or an advance with no reason.</strong>
+      Write why the money is being paid or taken. The CSV will not download until every one has a reason.
       <div id="prMissingWho" class="pr-note">${missing.map(m => prEsc(m.name)).join(', ')}</div>
     </div>
 
@@ -492,7 +514,7 @@ function prRender() {
 
 // Keep the banner in step while someone types, without redrawing the table.
 function prShowMissing() {
-  const missing = PR_DATA.rows.filter(prNeedsReason);
+  const missing = PR_DATA.rows.filter(prAnyNeedsReason);
   const box = document.getElementById('prMissing');
   if (!box) return;
   box.style.display = missing.length ? 'block' : 'none';
@@ -510,7 +532,7 @@ function prType(kind, id, value) {
   if (kind === 'payable') PR_TYPED.payable[id] = value === '' ? null : prNum(value);
   else PR_TYPED[kind][id] = value;
   if (kind === 'basic') prSaveSalaries();
-  if (kind === 'extra' || kind === 'reason' || kind === 'advance') prSaveExtra();
+  if (kind === 'extra' || kind === 'reason' || kind === 'advance' || kind === 'advanceReason') prSaveExtra();
 
   // By id, not by index: with a filter or a sort on, the row's position in
   // PR_DATA.rows is no longer its position on screen.
@@ -532,6 +554,14 @@ function prType(kind, id, value) {
       if (box) {
         box.classList.toggle('pr-missing', prNeedsReason(row));
         box.placeholder = prExtra(row) > 0 ? 'Reason required' : '—';
+      }
+      prShowMissing();
+    }
+    if (kind === 'advance' || kind === 'advanceReason') {
+      const box = tr.querySelector('.pr-advance-reason .pr-in');
+      if (box) {
+        box.classList.toggle('pr-missing', prAdvanceNeedsReason(row));
+        box.placeholder = prAdvance(row) > 0 ? 'Reason required' : '—';
       }
       prShowMissing();
     }
@@ -572,30 +602,30 @@ function prClearSalaries() {
 function prExport() {
   const r = PR_DATA;
   // A sheet that leaves the app is the one an accountant acts on, so extra pay
-  // without a reason must not get that far.
-  const missing = r.rows.filter(prNeedsReason);
+  // or an advance without a reason must not get that far.
+  const missing = r.rows.filter(prAnyNeedsReason);
   if (missing.length) {
     // Clear the filter first, or the rows being complained about may not even
     // be on screen.
     prClearFilter();
     prShowMissing();
-    const box = document.querySelector('#prResult .pr-reason .pr-missing');
+    const box = document.querySelector('#prResult .pr-advance-reason .pr-missing, #prResult .pr-reason .pr-missing');
     if (box) box.focus();
-    showToast(`Give a reason for the extra pay first: ${missing.map(m => m.name).join(', ')}`, 'error');
+    showToast(`Give a reason for the extra pay or advance first: ${missing.map(m => m.name).join(', ')}`, 'error');
     return;
   }
   const q = s => /[",\n]/.test(String(s)) ? '"' + String(s).replace(/"/g, '""') + '"' : String(s);
   const lines = [['Employee Name', 'Department', 'P', 'PL', 'PWFH', 'WO', 'Bonus', 'TOTAL DAYS',
                   'CW Days', 'Absent Days', 'HL Days', 'WFH', 'PAYABLE DAYS',
                   'Basic Salary', 'Earned', 'CW Amount', 'WFH Amount', 'Absent Amount',
-                  'HL Amount', 'Advance', 'Extra Pay', 'Reason', 'Monthly CTC'].join(',')];
+                  'HL Amount', 'Advance', 'Advance Reason', 'Extra Pay', 'Reason', 'Monthly CTC'].join(',')];
   const shown = prVisible();
   for (const row of shown) {
     lines.push([row.name, row.department, prP(row), row.pl, prPaidWfh(row), prNum(PR_TYPED.wo[row.id]),
       row.bonusDays || 0, prTotalDays(row), row.cw, row.a, row.hl, row.wfhExcess, prPayable(row),
       prNum(PR_TYPED.basic[row.id]) || '', prEarned(row) || '', prOvertime(row) || '',
       prWfhCut(row) || '', prAbsentCut(row) || '', prHalfCut(row) || '', prAdvance(row) || '',
-      prExtra(row) || '', prReason(row), prCtc(row) || ''].map(q).join(','));
+      prAdvanceReason(row), prExtra(row) || '', prReason(row), prCtc(row) || ''].map(q).join(','));
   }
   // The month and the divisor travel with the file: a CTC column means nothing
   // six months later without knowing what it was divided by.

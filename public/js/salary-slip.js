@@ -147,7 +147,7 @@ function salPrintSlip() {
       `(${r.wfh.excess} × ₹${slipRs(halfRate)})`, r.wfh.deduction],
     r.halfDay.deduction && ['Half-Day Leave Deduction',
       `(${r.halfDay.total} × ₹${slipRs(halfRate)})`, r.halfDay.deduction],
-    reg.advance && ['Advance', 'Entered on the Payroll Register', reg.advance],
+    reg.advance && ['Advance', reg.advanceReason || 'No reason recorded on the Payroll Register', reg.advance],
   ].filter(Boolean);
 
   const sum = rows => rows.reduce((s, x) => s + x[2], 0);
@@ -159,6 +159,7 @@ function salPrintSlip() {
 
   const needsAnswer = (r.ignored || []).filter(i => i.needsAnswer).length;
   const extraNoReason = reg.amount > 0 && !reg.reason;
+  const advanceNoReason = reg.advance > 0 && !reg.advanceReason;
 
   document.getElementById('salSlip').innerHTML = `
     <main class="slip">
@@ -267,6 +268,7 @@ function salPrintSlip() {
 
       ${needsAnswer ? `<div class="note warn">Note: ${needsAnswer} record(s) for this month could not be read and are not included above.</div>` : ''}
       ${extraNoReason ? `<div class="note warn">Note: ₹${slipRs(reg.amount)} of extra pay above has no reason recorded on the Payroll Register.</div>` : ''}
+      ${advanceNoReason ? `<div class="note warn">Note: ₹${slipRs(reg.advance)} of advance above has no reason recorded on the Payroll Register.</div>` : ''}
 
       <footer>
         <div>
