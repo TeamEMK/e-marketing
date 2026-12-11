@@ -153,7 +153,7 @@ function salPrintSlip() {
   const sum = rows => rows.reduce((s, x) => s + x[2], 0);
   const grossEarnings = sum(earnings), totalDeductions = sum(deductions);
   const netPayable = (typeof salNetWithExtra === 'function') ? salNetWithExtra(r) : r.netSalary;
-  const moneyRow = ([label, note, amt]) => `<tr>
+  const moneyRow = ([label, note, amt]) => `<tr${label === 'Fixed Monthly Salary' ? ' class="bold-row"' : ''}>
       <td>${label}${note ? `<span class="detail">${note}</span>` : ''}</td>
       <td class="num">${slipRs(amt)}</td></tr>`;
 
@@ -228,7 +228,7 @@ function salPrintSlip() {
         <h3>ATTENDANCE ADJUSTMENTS (SUMMARY)</h3>
         <table>
           <colgroup><col style="width:30%"><col style="width:13%"><col style="width:16%"><col style="width:22%"><col style="width:19%"></colgroup>
-          <tr><th>Category</th><th class="center">Taken</th><th class="center">Free</th><th class="center">Chargeable</th><th class="num">Amount (₹)</th></tr>
+          <tr><th>Category</th><th class="center">Taken</th><th class="center">Paid</th><th class="center">Deductable</th><th class="num">Amount (₹)</th></tr>
           ${attnRows.join('')}
           <tr><td colspan="5" class="note">
             One paid leave per month is free. One WFH day per month is free. Each additional WFH day is charged at half a day.
@@ -282,5 +282,18 @@ function salPrintSlip() {
 
   // The print dialog is the download: every desktop browser offers "Save as
   // PDF" as a destination there, and phones offer it under Print.
-  window.print();
+  //
+  // The logo is a fresh <img> every time (innerHTML was just replaced), so on
+  // a slow first load window.print() used to fire before the browser had
+  // painted it -- the PDF came out logo-less and the user had to click
+  // Download twice (the second time the image was already cached). Wait for
+  // it to actually load before opening the print dialog; `complete` covers
+  // the case where it was already cached and `load` never fires again.
+  const logoImg = document.querySelector('#salSlip .brand-logo');
+  if (logoImg && !logoImg.complete) {
+    logoImg.addEventListener('load', () => window.print(), { once: true });
+    logoImg.addEventListener('error', () => window.print(), { once: true });
+  } else {
+    window.print();
+  }
 }
