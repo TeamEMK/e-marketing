@@ -118,7 +118,17 @@ export default function DtForm() {
 
   const submit = async () => {
     if (locked) return toast(extra ? 'Extra Working already submitted for this date' : 'Already submitted for this date', 'error');
-    const read = legacy('dtCheckRows', rows.map(r => ({ client: r.client, dept: r.dept, desc: r.desc, time: r.time })));
+    // dtCheckRows should never throw, but if it ever does this used to escape
+    // as an unhandled rejection -- no toast, nothing submitted, nothing
+    // visibly wrong either, the exact "I pressed Submit and nothing seemed
+    // off" symptom reported more than once.
+    let read;
+    try {
+      read = legacy('dtCheckRows', rows.map(r => ({ client: r.client, dept: r.dept, desc: r.desc, time: r.time })), date);
+    } catch (e) {
+      legacy('dtLogClientEvent', date, 'read_rows_exception', e.message);
+      return toast('Submit failed: ' + e.message, 'error');
+    }
     if (!read) return;
     if (extra && !files.length) return toast('Attach at least one file (a screenshot or PDF) as proof of the work.', 'error');
     setBusyText('Submitting...');

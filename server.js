@@ -9382,11 +9382,62 @@ app.get('/api/daily-tasks/mine', requireAuth, async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// Daily Task submission log — every attempt, not just the successful ones.
+// Built because "I filled it and it still says I didn't" has been reported
+// by several people and there was nothing to check it against: daily_tasks
+// only ever holds a row that made it all the way to a successful INSERT, so
+// a rejected or never-arrived attempt left no trace at all. This logs every
+// outcome of POST /api/daily-tasks (validation failures with their reason,
+// the already-submitted lock, success, and any server exception), plus
+// whatever the client itself can report about an attempt that never even
+// reached here (see /api/daily-tasks/log-client-event below) — so the next
+// complaint can be looked up by user and date instead of guessed at.
+let _dailyTaskLogTable = null;
+function ensureDailyTaskLogTable() {
+  if (!_dailyTaskLogTable) _dailyTaskLogTable = (async () => {
+    try {
+      await db.query(`CREATE TABLE IF NOT EXISTS daily_task_submit_log (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        entry_date DATE NULL,
+        source ENUM('server','client') NOT NULL DEFAULT 'server',
+        outcome VARCHAR(40) NOT NULL,
+        message TEXT,
+        row_count INT NULL,
+        user_agent VARCHAR(255),
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_user (user_id, created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+      return true;
+    } catch (e) {
+      console.error('daily_task_submit_log:', e.message);
+      _dailyTaskLogTable = null; // try again on the next request
+      return false;
+    }
+  })();
+  return _dailyTaskLogTable;
+}
+// Fire-and-forget: a logging failure must never be the reason a real
+// request fails or slows down, so this is never awaited by its caller and
+// swallows its own errors.
+function logDailyTaskAttempt(req, { entryDate = null, source = 'server', outcome, message = null, rowCount = null }) {
+  (async () => {
+    try {
+      if (!(await ensureDailyTaskLogTable())) return;
+      await db.query(
+        `INSERT INTO daily_task_submit_log (user_id, entry_date, source, outcome, message, row_count, user_agent) VALUES (?,?,?,?,?,?,?)`,
+        [req.session.userId, entryDate, source, outcome, message, rowCount, (req.headers['user-agent'] || '').slice(0, 255)]
+      );
+    } catch (e) { console.error('logDailyTaskAttempt:', e.message); }
+  })();
+}
+
 // Submit daily task — multiple rows in single call
 app.post('/api/daily-tasks', requireAuth, async (req, res) => {
   try {
     const { entry_date, rows } = req.body;
     if (!entry_date || !Array.isArray(rows) || !rows.length) {
+      logDailyTaskAttempt(req, { entryDate: entry_date || null, outcome: 'validation_error', message: 'Date and at least 1 row required', rowCount: Array.isArray(rows) ? rows.length : 0 });
       return res.status(400).json({ error: 'Date and at least 1 row required' });
     }
 
@@ -9403,6 +9454,7 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
     const todayStr = istNow.toISOString().split('T')[0];
     const yesterdayStr = new Date(istNow.getTime() - 24 * 60 * 60 * 1000).toISOString().split('T')[0];
     if (entry_date !== todayStr && entry_date !== yesterdayStr) {
+      logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'bad_date', message: `Only today or yesterday entries are allowed (server IST today=${todayStr}, yesterday=${yesterdayStr})`, rowCount: rows.length });
       return res.status(400).json({ error: 'Only today or yesterday entries are allowed' });
     }
 
@@ -9422,6 +9474,7 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
     for (const r of rows) {
       const clientId = parseInt(r.client_id, 10) || null;
       if (clientId && !clientById.has(clientId)) {
+        logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'validation_error', message: 'A selected client no longer exists', rowCount: rows.length });
         return res.status(400).json({ error: 'A selected client no longer exists. Please pick the client again.' });
       }
       const client = clientId ? String(clientById.get(clientId).name || '').trim() : (r.client_name || '').trim();
@@ -9429,6 +9482,7 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
       const desc = (r.description || '').trim();
       const dur = parseInt(r.duration_min) || 0;
       if (!client || !dept || !desc || dur <= 0) {
+        logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'validation_error', message: 'Each row needs client, department, description, and duration > 0', rowCount: rows.length });
         return res.status(400).json({ error: 'Each row needs client, department, description, and duration > 0' });
       }
       cleanRows.push([req.session.userId, entry_date, client, dept, desc, dur, clientId]);
@@ -9440,6 +9494,7 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
       [req.session.userId, entry_date]
     );
     if (cnt > 0) {
+      logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'already_submitted', message: 'Already submitted for this date', rowCount: rows.length });
       return res.status(400).json({ error: 'You have already submitted for this date. Editing is not allowed.' });
     }
 
@@ -9527,7 +9582,30 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
        FROM daily_tasks WHERE user_id=? AND entry_date=?`,
       [req.session.userId, entry_date]
     );
+    logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'success', message: null, rowCount: cleanRows.length });
     res.json({ success: true, count: cleanRows.length, submitted_at });
+  } catch (err) {
+    logDailyTaskAttempt(req, { entryDate: req.body?.entry_date || null, outcome: 'server_error', message: err.message, rowCount: Array.isArray(req.body?.rows) ? req.body.rows.length : null });
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// A best-effort report from the client for an attempt that never reached
+// (or never finished reaching) the route above -- a fetch that threw before
+// a response came back, or an unexpected client-side exception while
+// building the request. Never blocks or fails loudly: if this insert itself
+// fails, there is nothing useful to tell the caller, who already saw their
+// own error.
+app.post('/api/daily-tasks/log-client-event', requireAuth, async (req, res) => {
+  try {
+    const { entry_date, stage, message } = req.body || {};
+    logDailyTaskAttempt(req, {
+      entryDate: /^\d{4}-\d{2}-\d{2}$/.test(entry_date) ? entry_date : null,
+      source: 'client',
+      outcome: String(stage || 'client_error').slice(0, 40),
+      message: String(message || '').slice(0, 2000),
+    });
+    res.json({ ok: true });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -12143,6 +12221,10 @@ app.get('/api/attendance/devices', requireAuth, async (req, res) => {
 // mapping it depends on. POST /api/attendance/sync carries no user login: it
 // is authenticated by X-Sync-Key, checked inside the module.
 require('./backend/routes/attendance-sync')(app, { db, requireAuth, requireAdmin });
+
+// Matrix COSEC attendance machine talking to us directly (no office PC in
+// the middle). Authenticated by a secret path segment, checked inside.
+require('./backend/routes/attendance-cosec')(app, { db });
 
 app.get('/api/holidays', requireAuth, async (req, res) => {
   try {

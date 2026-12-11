@@ -724,14 +724,21 @@ function dtRecalcTotal(){
 // Reads + validates the row table. Returns null (after toasting) if anything
 // is missing, so both submit paths share one set of rules.
 function dtReadRows(){
+  const entryDate = document.getElementById('dtEntryDate')?.value || null;
   return dtCheckRows([...document.querySelectorAll('#dtRowsBody tr')].map(tr => ({
     client: tr.querySelector('.dt-client').value, dept: tr.querySelector('.dt-dept').value,
     desc: tr.querySelector('.dt-desc').value, time: tr.querySelector('.dt-time').value,
-  })));
+  })), entryDate);
 }
 // The rules on raw rows { client (id), dept, desc, time }, shared with the
-// React form: the rows to send, or null after the toast.
-function dtCheckRows(raw){
+// React form: the rows to send, or null after the toast. entryDate is only
+// for the log call below (the React form has no #dtEntryDate element to read
+// it back from, so each caller passes what it already has) -- this never
+// reaches the server itself, it is the one validation failure that happens
+// entirely in the browser, so without logging it here a "forgot to fill a
+// row" submit attempt would leave no trace at all, same as the ones that
+// never reach the server for other reasons.
+function dtCheckRows(raw, entryDate){
   const out = [];
   for (const row of raw) {
     const clientId = String(row.client || '').trim();
@@ -741,20 +748,56 @@ function dtCheckRows(raw){
     const desc = String(row.desc || '').trim();
     const time = parseInt(row.time) || 0;
     if (!client || !dept || !desc || time <= 0) {
+      dtLogClientEvent(entryDate, 'row_validation_error', 'Each row needs Client, Department, Description and Time (>0)');
       showToast('Each row needs Client, Department, Description and Time (>0)','error');
       return null;
     }
     out.push({ client, clientId: Number(clientId), dept, desc, time });
   }
-  if (!out.length) { showToast('Add at least 1 row','error'); return null; }
+  if (!out.length) {
+    dtLogClientEvent(entryDate, 'row_validation_error', 'Add at least 1 row');
+    showToast('Add at least 1 row','error');
+    return null;
+  }
   return out;
+}
+
+// Best-effort report of a submit attempt that never reached (or never
+// finished reaching) POST /api/daily-tasks -- a client-side exception before
+// the request went out, or the fetch itself throwing. Never awaited by its
+// caller and never throws: a logging failure must not become a second error
+// on top of the real one. sendBeacon is tried first since it survives the
+// page being unloaded right after (someone backgrounding the tab the moment
+// they tap Submit), which a normal fetch does not.
+function dtLogClientEvent(entryDate, stage, message) {
+  try {
+    const body = JSON.stringify({ entry_date: entryDate || null, stage, message: String(message || '').slice(0, 2000) });
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon('/api/daily-tasks/log-client-event', new Blob([body], { type: 'application/json' }));
+    } else {
+      fetch('/api/daily-tasks/log-client-event', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, credentials: 'include', keepalive: true }).catch(() => {});
+    }
+  } catch {}
 }
 
 async function dtSubmit(){
   if (DT_MODE === 'extra') return dtSubmitExtra();
   if (DT_LOCKED) { showToast('Already submitted for this date','error'); return; }
   const date = document.getElementById('dtEntryDate').value;
-  const read = dtReadRows();
+  // Reading the rows off the DOM should never throw, but if it ever does --
+  // an unexpected row shape, a stale reference -- this used to escape as an
+  // unhandled rejection: no toast, the button never even got disabled, and
+  // nothing was submitted. Exactly the "I pressed Submit and nothing seemed
+  // wrong" symptom reported more than once, so it is worth closing even
+  // without proof it is the actual cause here.
+  let read;
+  try {
+    read = dtReadRows();
+  } catch (e) {
+    dtLogClientEvent(date, 'read_rows_exception', e.message);
+    showToast('Submit failed: ' + e.message, 'error');
+    return;
+  }
   if (!read) return;
   const btn = document.querySelector('.dt-btn-submit');
   btn.disabled = true;
@@ -775,12 +818,16 @@ async function dtSubmitSend(date, read, setText){
     client_name: r.client, client_id: r.clientId, department: r.dept, description: r.desc, duration_min: r.time
   }));
   setText('Submitting...');
+  dtLogClientEvent(date, 'attempt_start', `${rows.length} row(s)`);
   try {
     const r = await api('/api/daily-tasks', 'POST', { entry_date: date, rows });
     if (r.error) { showToast(r.error, 'error'); return false; }
     showToast(`✅ ${r.count} entries submitted${r.submitted_at ? ` at ${r.submitted_at}` : ''}! Confirmation sent on email.`);
     return true;
   } catch(e) {
+    // The route itself already logs every outcome it can see; this is for
+    // the one case it cannot -- the request never got a response at all.
+    dtLogClientEvent(date, 'fetch_error', e.message);
     showToast('Submit failed: ' + e.message, 'error');
     return false;
   }
