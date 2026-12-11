@@ -21,6 +21,7 @@ function Removals({ list }) {
   return (
     <>
       <div ref={css('padding:12px 14px 6px;font-weight:700;font-size:13px;color:#0f172a')}>✂ Day removal requests</div>
+      <div className="lv-table-wrap">
       <table>
         <thead><tr><th>Employee</th><th>Type</th><th>Days to remove</th><th>Requested On</th><th>Reason</th><th>Action</th></tr></thead>
         <tbody>
@@ -39,6 +40,7 @@ function Removals({ list }) {
           ))}
         </tbody>
       </table>
+      </div>
     </>
   );
 }
@@ -56,6 +58,7 @@ export default function LeaveApprovals() {
   return (
     <>
       <Removals list={removals} />
+      <div className="lv-table-wrap">
       <table>
         <thead><tr><th>Employee</th><th>Type</th><th>Applied For</th><th>Applied On</th><th>Reason</th><th>Action</th></tr></thead>
         <tbody>
@@ -82,6 +85,7 @@ export default function LeaveApprovals() {
           })}
         </tbody>
       </table>
+      </div>
     </>
   );
 }
