@@ -26,7 +26,7 @@ export default function Emp360Filters() {
       <button className="dt-btn dt-btn-add" onClick={() => legacy('emp360Preset', 3)}>3M</button>
       <button className="dt-btn dt-btn-add" onClick={() => legacy('emp360Preset', 6)}>6M</button>
       <button className="dt-btn dt-btn-add" onClick={() => legacy('emp360Preset', 12)}>12M</button>
-      <button className="dt-btn dt-btn-submit" onClick={() => window.print()}>🖨 Print</button>
+      <button className="dt-btn dt-btn-submit" onClick={() => legacy('emp360Print')}>🖨 Print</button>
     </>
   );
 }

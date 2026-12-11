@@ -150,6 +150,25 @@ async function loadEmp360(){
   }
 }
 
+// The Print button is window.print(); the browser's own "Save as PDF" names
+// the file from document.title, which is the static "E-Marketing ERP" from
+// app.html everywhere in this SPA -- so every compliance report saved with
+// no further action, whoever it was for, landed in Downloads as that. Set
+// the title to the employee's name and the exact date range right before
+// printing (title is read when the dialog opens, so it is safe to restore
+// right after window.print() returns, even though the dialog blocks until
+// closed), and put it back so the rest of the app is unaffected.
+function emp360Print(){
+  const d = EMP360_DATA;
+  const oldTitle = document.title;
+  if (d && d.user && d.range) {
+    const name = String(d.user.name || 'Employee').trim().replace(/\s+/g, '_');
+    document.title = `${name}_Compliance_Report_${d.range.from}_to_${d.range.to}`;
+  }
+  window.print();
+  document.title = oldTitle;
+}
+
 function renderEmp360(){
   const d = EMP360_DATA;
   if (!d) return;
