@@ -18,8 +18,18 @@ const two = n => String(n).padStart(2, '0');
 const ymd = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 const dmy = d => `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()}`;
 const clockText = () => { const n = new Date(); return `${dmy(n)} ${two(n.getHours())}:${two(n.getMinutes())}:${two(n.getSeconds())}`; };
+// "Today" here must be IST, not the device's own timezone: the server
+// (getTodayOffIST, and the 8 PM "report not filled" reminder that reads
+// daily_tasks by entry_date) both work out today from server-UTC-time+5.5h,
+// entirely independent of anyone's device. Building this from a plain
+// `new Date()` instead reads the BROWSER's local calendar date, which
+// silently disagrees with the server whenever a device's system timezone
+// is not IST -- someone can submit "Today" here and still get read back as
+// the wrong date, so they show up on the reminder's "not filled" list
+// despite having filled it. Reported three times by different people.
+const istDate = offsetDays => { const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000); return new Date(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + offsetDays); };
 // Today and yesterday only.
-const dateOptions = () => [0, 1].map(i => { const d = new Date(); d.setDate(d.getDate() - i); return { value: ymd(d), label: `${i ? 'Yesterday' : 'Today'} (${dmy(d)})` }; });
+const dateOptions = () => [0, 1].map(i => { const d = istDate(-i); return { value: ymd(d), label: `${i ? 'Yesterday' : 'Today'} (${dmy(d)})` }; });
 
 let rowSeq = 0;
 const newRow = (prefill, departments) => {

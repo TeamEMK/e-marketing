@@ -460,6 +460,24 @@ function dtPad(n){ return n<10 ? '0'+n : n; }
 function dtFormatDate(d){ return `${d.getFullYear()}-${dtPad(d.getMonth()+1)}-${dtPad(d.getDate())}`; }
 function dtFormatDDMMYYYY(d){ return `${dtPad(d.getDate())}/${dtPad(d.getMonth()+1)}/${d.getFullYear()}`; }
 
+// "Today" for the entry-date dropdown, in IST -- not the device's own
+// timezone. getTodayOffIST() on the server (and the 8 PM reminder that reads
+// daily_tasks by entry_date) both work out "today" from server-UTC-time+5.5h,
+// completely independent of anyone's device. Building the dropdown from a
+// plain `new Date()` instead reads the BROWSER's local calendar date, which
+// silently disagrees with the server's IST date whenever a device's system
+// timezone is not IST (or briefly, near midnight IST, even for a correctly
+// set device if clocks drift) -- someone can genuinely submit "Today" and
+// still be read as the wrong date, so they show up on the 8 PM "not filled"
+// list despite having filled it. Reported three times by different people.
+// Returns a Date built from IST's Y/M/D so the LOCAL getters that
+// dtFormatDate/dtFormatDDMMYYYY already use read back the right calendar day
+// regardless of the device's own timezone.
+function dtIstDate(offsetDays = 0) {
+  const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  return new Date(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + offsetDays);
+}
+
 // The form (header, date, rows, total, proof files, submit) is React since
 // 2026-11-03 (frontend/src/pages/DtForm.jsx, in #dtFormRoot[data-react]).
 // loadDailyForm hands it the clients and departments; it calls back into the
@@ -532,12 +550,12 @@ async function loadDailyForm(){
   DT_MODE = 'daily';
   dtApplyModeChrome();
 
-  // Date dropdown — today + yesterday only
+  // Date dropdown — today + yesterday only, in IST (see dtIstDate), not
+  // whatever calendar date the device's own timezone happens to read.
   const sel = document.getElementById('dtEntryDate');
   sel.innerHTML = '';
-  const today = new Date();
   for (let i = 0; i < 2; i++){
-    const d = new Date(today); d.setDate(d.getDate() - i);
+    const d = dtIstDate(-i);
     const v = dtFormatDate(d);
     const label = i === 0 ? `Today (${dtFormatDDMMYYYY(d)})` : `Yesterday (${dtFormatDDMMYYYY(d)})`;
     const opt = document.createElement('option');
