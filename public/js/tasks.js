@@ -576,16 +576,28 @@ function renderTasksTable() {
   const container = document.getElementById('tasksContent');
 
   const _todayStr = new Date().toISOString().split('T')[0];
+  // "Upcoming" = open work due later this month. Pulled out so both tabs test
+  // the exact same condition -- Pending below EXCLUDES it, Upcoming IS it.
+  // It used to only be added to Upcoming's own condition, which cannot make
+  // the two tabs disjoint: Pending had no date test at all, so anything
+  // Upcoming claimed (due later this month) matched Pending too and showed
+  // in both (reported 2026-12-11, a checklist row due 30/31-12-2026).
+  const isUpcoming = t => (t.status === 'pending' || t.status === 'revised')
+    && t.due_date && t.due_date > _todayStr && t.due_date.slice(0,7) === _todayStr.slice(0,7);
   let tasks = allTasksData.filter(t => {
     // "Pending" tab includes revised rows — revise/pending are treated as one bucket of open work.
     const matchStatus = taskStatusFilter === 'all'
-      || (taskStatusFilter === 'pending' && (t.status === 'pending' || t.status === 'revised'))
-      // "Upcoming" = open work still ahead of us this month. The future-date check is what
-      // keeps it disjoint from "Pending"; without it every open row shows up in both tabs.
-      || (taskStatusFilter === 'upcoming' && (t.status === 'pending' || t.status === 'revised') && t.due_date && t.due_date > _todayStr && t.due_date.slice(0,7) === _todayStr.slice(0,7))
+      || (taskStatusFilter === 'pending' && (t.status === 'pending' || t.status === 'revised') && !isUpcoming(t))
+      || (taskStatusFilter === 'upcoming' && isUpcoming(t))
       // Finished late with no delay reason yet (delegation, since DELAY_REASON_FROM).
       || (taskStatusFilter === 'reasonmissing' && taskNeedsDelayReason(t))
-      || t.status === taskStatusFilter;
+      // Catch-all for any other tab whose name is itself a status ('completed',
+      // 'hold', ...). 'pending' and 'upcoming' are excluded here -- they have
+      // their own clauses above, and 'pending' is ALSO a real t.status value,
+      // so this catch-all would otherwise re-admit a same-month-future pending
+      // row into the Pending tab regardless of the !isUpcoming(t) check above,
+      // which is exactly how the reported duplicate survived the first fix.
+      || (taskStatusFilter !== 'pending' && taskStatusFilter !== 'upcoming' && t.status === taskStatusFilter);
     const matchSearch = !search ||
       (t.description||'').toLowerCase().includes(search) ||
       (t.client_name||'').toLowerCase().includes(search) ||
