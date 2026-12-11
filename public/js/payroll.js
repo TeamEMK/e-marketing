@@ -156,6 +156,14 @@ function prP(row) {
 const prTotalDays = row =>
   Math.round((prP(row) + row.pl + prNum(PR_TYPED.wo[row.id]) + (row.bonusDays || 0)) * 100) / 100;
 
+// PWFH = how many of this person's WFH days fall inside the free quota (paid
+// in full, no deduction) -- min(taken, free). Purely informational, shown
+// beside PL because both are "free" categories in spirit, and NOT summed into
+// TOTAL DAYS: a WFH day is a working day, already counted inside P (P is days
+// in month minus week off minus paid leave, nothing else), so adding it again
+// here would double-count it.
+const prPaidWfh = row => Math.min(row.wfh, row.wfhFree || 0);
+
 // PAYABLE DAYS = TOTAL DAYS. Kept as its own cell -- not merged into TOTAL
 // DAYS -- because it is still an independent override point (a mid-month
 // joiner, say, where neither P nor WO captures the real figure).
@@ -210,7 +218,7 @@ function prMoneyCell(amount, days, cls, unit) {
   // No salary yet: the day count is the only thing there is to show, so it
   // stands in for the money (this is the case prMoneyCell exists for — see
   // the comment above). Once a salary is typed, show the rupee amount alone:
-  // the day count has its own column now (OT Days / Absent Days / HL Days /
+  // the day count has its own column now (CW Days / Absent Days / HL Days /
   // WFH), so repeating it here was clutter, not information.
   if (!amount) return `<span class="pr-days">${days}${unit}</span>`;
   return `<span class="${cls}">${prRs(amount)}</span>`;
@@ -250,11 +258,11 @@ const PR_SHOW = {
 // than the raw record — a typed P or payable must sort by what is on screen.
 const PR_COL = {
   name: r => r.name.toLowerCase(), dept: r => (r.department || '').toLowerCase(),
-  p: prP, pl: r => r.pl, wo: r => prNum(PR_TYPED.wo[r.id]), bonus: r => r.bonusDays || 0,
+  p: prP, pl: r => r.pl, pwfh: prPaidWfh, wo: r => prNum(PR_TYPED.wo[r.id]), bonus: r => r.bonusDays || 0,
   total: prTotalDays,
   // Day-count columns (OT/Absent/HL/WFH, shown before Payable) sort by the
   // raw count; their money siblings further along sort by the rupee amount.
-  cwdays: r => r.cw, adays: r => r.a, hldays: r => r.hl, wfh: r => r.wfh,
+  cwdays: r => r.cw, adays: r => r.a, hldays: r => r.hl, wfh: r => r.wfhExcess,
   payable: prPayable, basic: r => prNum(PR_TYPED.basic[r.id]), earned: prEarned,
   cw: prOvertime, wfhamt: prWfhCut, a: prAbsentCut, hl: prHalfCut,
   advance: prAdvance, extra: prExtra, ctc: prCtc,
@@ -329,6 +337,7 @@ function prRender() {
 
       <td class="pr-c">${cell('p', row, prP(row), '52px')}</td>
       <td class="pr-c">${row.pl}</td>
+      <td class="pr-c">${prPaidWfh(row)}</td>
       <td class="pr-c">${cell('wo', row, PR_TYPED.wo[row.id], '52px')}</td>
       <td class="pr-c">${row.bonusDays ? `<span class="pr-good">+${row.bonusDays}</span>` : '0'}</td>
       <td class="pr-c pr-sum">${prTotalDays(row)}</td>
@@ -336,7 +345,7 @@ function prRender() {
       <td class="pr-c${row.cw ? ' pr-good' : ''}">${row.cw}</td>
       <td class="pr-c${row.a ? ' pr-bad' : ''}">${row.a}</td>
       <td class="pr-c">${hl}</td>
-      <td class="pr-c" title="${row.wfhExcess} of these cost money -- see WFH Amount">${row.wfh}</td>
+      <td class="pr-c" title="${row.wfh} WFH day(s) taken in all: ${prPaidWfh(row)} free (PWFH) + ${row.wfhExcess} chargeable (shown here) -- see WFH Amount">${row.wfhExcess}</td>
       <td class="pr-c pr-pay">${cell('payable', row, prPayable(row), '62px')}</td>
 
       <td class="pr-c">${cell('basic', row, PR_TYPED.basic[row.id], '92px')}</td>
@@ -404,28 +413,29 @@ function prRender() {
       <thead>
       <tr class="pr-group">
         <th></th>
-        <th colspan="4">Days earned  ( + )</th>
+        <th colspan="5">Days earned  ( + )</th>
         <th rowspan="2" class="pr-sum pr-sortable" title="P + PL + WO + bonus. Click to sort." onclick="prSort('total')">TOTAL<br>DAYS</th>
         <th colspan="4">Other days</th>
         <th rowspan="2" class="pr-pay pr-sortable" title="Same as TOTAL DAYS by default -- WFH no longer reduces it, see WFH Amount. Overridable on its own. Click to sort." onclick="prSort('payable')">PAYABLE<br>DAYS</th>
         <th colspan="3">Money earned  ( + )</th>
         <th colspan="4">Money deducted  ( − )</th>
         <th colspan="2">Extra pay  ( + )</th>
-        <th rowspan="2" class="pr-ctc pr-sortable" title="Earned + overtime + extra pay − WFH − absent − half day − advance. Click to sort." onclick="prSort('ctc')">MONTHLY<br>CTC</th>
+        <th rowspan="2" class="pr-ctc pr-sortable" title="Earned + CW + extra pay − WFH − absent − half day − advance. Click to sort." onclick="prSort('ctc')">MONTHLY<br>CTC</th>
       </tr>
       <tr>
         ${th('name', 'Employee Name', 'Click to sort by name')}
         ${th('p', 'P', 'Days present = days in month − WO − PL. Absent days are deducted further along, not taken out here. Type over it to change it.')}
         ${th('pl', 'PL', 'Paid leave taken — one a month is free. Click to sort.')}
+        ${th('pwfh', 'PWFH', 'Work-from-home days inside the free quota — paid in full, no deduction. Informational: already counted inside P, not added again here. Click to sort.')}
         ${th('wo', 'WO', 'Week off — every Sunday plus the last Saturday. Click to sort.')}
         ${th('bonus', 'Bonus', 'One extra day when the free paid leave went unused. Click to sort.')}
-        ${th('cwdays', 'OT Days', 'Days of approved extra working. Click to sort.')}
+        ${th('cwdays', 'CW Days', 'Compensatory work — days of approved extra working. Click to sort.')}
         ${th('adays', 'Absent Days', 'Full-day leave beyond the free one. Click to sort.')}
         ${th('hldays', 'HL Days', 'Half day leave taken. Click to sort.')}
-        ${th('wfh', 'WFH', 'Work from home days taken. One free a month; each one beyond costs half a day in money, under WFH Amount. Click to sort.')}
+        ${th('wfh', 'WFH', 'Chargeable WFH days -- beyond the free quota (see PWFH). PWFH + WFH = total WFH taken. Each one costs half a day, under WFH Amount. Click to sort.')}
         ${th('basic', 'Basic Salary', 'The monthly salary. Type it in. Click to sort.')}
         ${th('earned', 'Earned', 'Basic ÷ days in month × payable days. Click to sort.')}
-        ${th('cw', 'OT Amount', 'Overtime pay. Under 3 hours on a date earns nothing, 3–6 hours is half a day, above 6 hours a full day. Click to sort.')}
+        ${th('cw', 'CW Amount', 'Compensatory work pay. Under 3 hours on a date earns nothing, 3–6 hours is half a day, above 6 hours a full day. Click to sort.')}
         ${th('wfhamt', 'WFH Amount', 'Half a day\'s pay for each WFH day beyond the free one. Click to sort.')}
         ${th('a', 'Absent Amount', 'A full day\'s pay for each absent day. Click to sort.')}
         ${th('hl', 'HL Amount', 'Half a day\'s pay for each half day. Click to sort.')}
@@ -440,13 +450,13 @@ function prRender() {
       <strong>The sheet reads left to right as a working.</strong>
       <br><strong>Days:</strong> P + PL + WO + bonus = <strong>TOTAL DAYS</strong>, which is also
       <strong>PAYABLE DAYS</strong> unless you override it on its own.
-      P is ${r.daysInMonth} − WO − PL; overtime, WFH, absent and half day are never
+      P is ${r.daysInMonth} − WO − PL; CW, WFH, absent and half day are never
       taken out of these day counts — each shows its own day count here, and its own
       rupee figure further along, so none of it hides inside another column. One paid
       leave a month is free, and not taking it pays the bonus day.
       <br><strong>Money:</strong> Basic ÷ ${r.daysInMonth} × payable days = <strong>Earned</strong>,
-      then + overtime + extra pay − WFH − absent − half day − advance = <strong>Monthly CTC</strong>.
-      Overtime: under 3 hours on a date earns nothing, 3 to 6 hours is half a day,
+      then + CW + extra pay − WFH − absent − half day − advance = <strong>Monthly CTC</strong>.
+      CW (compensatory work, i.e. extra working): under 3 hours on a date earns nothing, 3 to 6 hours is half a day,
       above 6 hours a full day. One WFH day a month is free; each one beyond that
       costs half a day. A half day costs half a day's pay.
       <br>These are the same rules the Salary Calculator applies, and the two pages agree
@@ -454,6 +464,18 @@ function prRender() {
       before the CSV will download. Basic salaries stay in this browser and carry to the
       next month; extra pay and advance are kept against this month alone. Nothing here
       is ever sent to the server.
+    </div>
+
+    <div class="pr-note pr-legend">
+      <strong>Column key:</strong>
+      P = Present &nbsp;·&nbsp; PL = Paid Leave &nbsp;·&nbsp;
+      PWFH = Paid WFH (free quota) &nbsp;·&nbsp;
+      WO = Week Off &nbsp;·&nbsp;
+      Bonus = unused paid leave, paid as an extra day &nbsp;·&nbsp;
+      CW = Compensatory Work (approved extra working) &nbsp;·&nbsp; HL = Half Day Leave &nbsp;·&nbsp;
+      WFH = chargeable Work From Home, beyond the free quota &nbsp;·&nbsp; CTC = Cost to Company (the net payable).
+      <br><strong>PWFH + WFH = total WFH taken</strong> (the same way PL + Absent = total full-day leave taken) —
+      one column for the free/paid part, one for the part that costs money.
     </div>
 
     <div id="prMissing" class="pr-warn" style="display:${missing.length ? 'block' : 'none'}">
@@ -563,14 +585,14 @@ function prExport() {
     return;
   }
   const q = s => /[",\n]/.test(String(s)) ? '"' + String(s).replace(/"/g, '""') + '"' : String(s);
-  const lines = [['Employee Name', 'Department', 'P', 'PL', 'WO', 'Bonus', 'TOTAL DAYS',
-                  'OT Days', 'Absent Days', 'HL Days', 'WFH', 'PAYABLE DAYS',
-                  'Basic Salary', 'Earned', 'OT Amount', 'WFH Amount', 'Absent Amount',
+  const lines = [['Employee Name', 'Department', 'P', 'PL', 'PWFH', 'WO', 'Bonus', 'TOTAL DAYS',
+                  'CW Days', 'Absent Days', 'HL Days', 'WFH', 'PAYABLE DAYS',
+                  'Basic Salary', 'Earned', 'CW Amount', 'WFH Amount', 'Absent Amount',
                   'HL Amount', 'Advance', 'Extra Pay', 'Reason', 'Monthly CTC'].join(',')];
   const shown = prVisible();
   for (const row of shown) {
-    lines.push([row.name, row.department, prP(row), row.pl, prNum(PR_TYPED.wo[row.id]),
-      row.bonusDays || 0, prTotalDays(row), row.cw, row.a, row.hl, row.wfh, prPayable(row),
+    lines.push([row.name, row.department, prP(row), row.pl, prPaidWfh(row), prNum(PR_TYPED.wo[row.id]),
+      row.bonusDays || 0, prTotalDays(row), row.cw, row.a, row.hl, row.wfhExcess, prPayable(row),
       prNum(PR_TYPED.basic[row.id]) || '', prEarned(row) || '', prOvertime(row) || '',
       prWfhCut(row) || '', prAbsentCut(row) || '', prHalfCut(row) || '', prAdvance(row) || '',
       prExtra(row) || '', prReason(row), prCtc(row) || ''].map(q).join(','));
