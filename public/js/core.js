@@ -459,6 +459,9 @@ async function init() {
     // Payroll Register — the accountant's month-wide sheet, same single flag.
     const prNav2 = document.getElementById('nav-payroll');
     if (prNav2) prNav2.style.display = (ME && ME.canSeeSalary) ? 'flex' : 'none';
+    // Attendance Register — everyone's day-by-day month view, same single flag.
+    const arNav = document.getElementById('nav-attendance-register');
+    if (arNav) arNav.style.display = (ME && ME.canSeeSalary) ? 'flex' : 'none';
     refreshNavGroupVisibility();
 
     // Mirror the sidebar into the mobile bottom tab bar, and keep it in sync
@@ -693,5 +696,5 @@ function setMinDates() {
 // ══════════════════════════════════════════════════════
 // NAVIGATION
 // ══════════════════════════════════════════════════════
-const pageTitles = {dashboard:'Dashboard',alltasks:'All Tasks',approvals:'Approvals',users:'Users',profile:'Profile',mis:'MIS Report',race:'🏁 Race Tracker',fms:'FMS Admin','fms-tasks':'FMS Tasks',daily:'Daily Task Form',clients:'Client Master',compliance:'Compliance Tracker',dailyreports:'Daily Reports',leaves:'Leave Tracker',attendance:'🕒 Attendance',meetings:'📅 Scheduler','client-portal':'🏢 My Portal',inventory:'📦 Inventory',hrm:'👥 HR Portal',dms:'📁 DMS',feedback:'⚠️ Client Escalations',paymentreq:'💳 Payment Request',creditcards:'💳 Credit Card Statement',logs:'🗑 Logs',composemail:'✉️ Compose Email',emkcreds:'🔐 EMK Credentials',leads:'📇 Leads Enquiry',enquiry:'📝 Enquiry Capture',salary:'💰 Salary Calculator',payroll:'🧾 Payroll Register'};
+const pageTitles = {dashboard:'Dashboard',alltasks:'All Tasks',approvals:'Approvals',users:'Users',profile:'Profile',mis:'MIS Report',race:'🏁 Race Tracker',fms:'FMS Admin','fms-tasks':'FMS Tasks',daily:'Daily Task Form',clients:'Client Master',compliance:'Compliance Tracker',dailyreports:'Daily Reports',leaves:'Leave Tracker',attendance:'🕒 Attendance',meetings:'📅 Scheduler','client-portal':'🏢 My Portal',inventory:'📦 Inventory',hrm:'👥 HR Portal',dms:'📁 DMS',feedback:'⚠️ Client Escalations',paymentreq:'💳 Payment Request',creditcards:'💳 Credit Card Statement',logs:'🗑 Logs',composemail:'✉️ Compose Email',emkcreds:'🔐 EMK Credentials',leads:'📇 Leads Enquiry',enquiry:'📝 Enquiry Capture',salary:'💰 Salary Calculator',payroll:'🧾 Payroll Register','attendance-register':'📋 Attendance Register'};
 

@@ -224,6 +224,14 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 3h10a2 2 0 012 2v14a2 2 0 01-2 2H7a2 2 0 01-2-2V5a2 2 0 012-2z"/><path stroke-linecap="round" stroke-width="2" d="M9 8h6M9 12h6M9 16h3"/></svg>
           <span class="nav-label-text">Payroll Register</span>
         </div>
+        <!-- Attendance Register: a month's calendar of everyone's day-by-day
+             status (present, late, absent, half day, WFH, etc.) with LOP /
+             EPF / ESI / PT summary cards. Same single flag as the two above
+             -- ME.canSeeSalary (SALARY_VIEWER_IDS, server.js). -->
+        <div class="nav-item" id="nav-attendance-register" style="display:none" onclick="navigate('attendance-register',this)" title="Everyone's day-by-day attendance for the month">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/></svg>
+          <span class="nav-label-text">Attendance Register</span>
+        </div>
       </div>
     </div>
 
@@ -1992,6 +2000,52 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       <button class="btn-primary" onclick="prLoad()">Load</button>
     </div>
     <div id="prResult"></div>
+  </div>
+
+  <!-- ══════════════════════════════════════
+       ATTENDANCE REGISTER — SALARY_VIEWER_IDS only (public/js/attendance-register.js).
+  ══════════════════════════════════════ -->
+  <div id="page-attendance-register" class="page">
+    <style>
+      #page-attendance-register .ar-bar{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px}
+      #page-attendance-register .ar-f{display:flex;flex-direction:column;gap:4px}
+      #page-attendance-register .ar-f label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft)}
+      #page-attendance-register .ar-f input{padding:10px 12px;font-size:14px;border:1.5px solid var(--dk-line,#e2e8f0);border-radius:8px;background:var(--dk-card,#fff);color:var(--ink)}
+      #page-attendance-register .ar-head{font-size:13.5px;color:var(--ink);margin-bottom:10px}
+      #page-attendance-register .ar-filters{margin-bottom:10px}
+      #page-attendance-register .ar-search{padding:8px 11px;font-size:13px;border:1.5px solid var(--dk-line,#e2e8f0);border-radius:8px;background:var(--dk-card,#fff);color:var(--ink);min-width:260px}
+      #page-attendance-register .ar-scroll{overflow:auto;max-height:calc(100vh - 310px);min-height:320px;border:1px solid var(--dk-line,#e2e8f0);border-radius:12px;background:var(--dk-card,#fff)}
+      #page-attendance-register .ar-tbl{width:100%;border-collapse:collapse;font-size:12px}
+      #page-attendance-register .ar-tbl th{position:sticky;top:0;z-index:1;background:var(--dk-card-2,#f8fafc);text-align:center;font-size:10.5px;color:var(--ink-soft);font-weight:700;padding:5px 4px;border-bottom:1.5px solid var(--dk-line,#e2e8f0);white-space:nowrap}
+      #page-attendance-register .ar-tbl thead tr:first-child th{top:0}
+      #page-attendance-register .ar-tbl thead tr:nth-child(2) th{top:24px}
+      #page-attendance-register .ar-name-h{position:sticky;left:0;top:0;z-index:3;text-align:left!important;background:var(--dk-card-2,#f8fafc)}
+      #page-attendance-register .ar-tbl td{padding:4px;text-align:center;border-bottom:1px solid var(--dk-line,#f1f5f9);white-space:nowrap;font-weight:600;position:relative}
+      #page-attendance-register .ar-tbl tbody tr:hover{background:var(--dk-card-2,#f8fafc)}
+      #page-attendance-register .ar-name{position:sticky;left:0;z-index:2;background:var(--dk-card,#fff);text-align:left!important;font-weight:600;white-space:nowrap;padding:4px 10px}
+      #page-attendance-register .ar-tbl tbody tr:hover .ar-name{background:var(--dk-card-2,#f8fafc)}
+      #page-attendance-register .ar-dept{display:block;font-size:10.5px;font-weight:400;color:var(--ink-soft)}
+      #page-attendance-register .ar-weekend{background:rgba(100,116,139,.08)}
+      #page-attendance-register .ar-wd{font-weight:400;color:var(--ink-soft)}
+      #page-attendance-register .ar-p{color:var(--ink-soft);font-weight:400}
+      #page-attendance-register .ar-pl{color:#16a34a;background:rgba(22,163,74,.08)}
+      #page-attendance-register .ar-a{color:#dc2626;background:rgba(220,38,38,.1)}
+      #page-attendance-register .ar-hl{color:#b45309;background:rgba(180,83,9,.1)}
+      #page-attendance-register .ar-pwfh{color:#0369a1;background:rgba(3,105,161,.08)}
+      #page-attendance-register .ar-wfh{color:#1d4ed8;background:rgba(29,78,216,.12)}
+      #page-attendance-register .ar-wo{color:var(--ink-soft);background:rgba(100,116,139,.12)}
+      #page-attendance-register .ar-h{color:#7e22ce;background:rgba(126,34,206,.1)}
+      #page-attendance-register .ar-cw-dot{display:inline-block;width:5px;height:5px;border-radius:50%;background:#f59e0b;position:absolute;top:2px;right:2px}
+      @media(max-width:768px){#page-attendance-register .ar-f,#page-attendance-register .ar-search{width:100%}}
+    </style>
+    <div class="ar-bar">
+      <div class="ar-f">
+        <label for="arMonth">Month</label>
+        <input type="month" id="arMonth" onchange="arLoad()">
+      </div>
+      <button class="btn-primary" onclick="arLoad()">Load</button>
+    </div>
+    <div id="arResult"></div>
   </div>
 
   <!-- ══════════════════════════════════════
@@ -4151,6 +4205,7 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
 <script src="/js/salary.js?v=20261208b"></script>
 <script src="/js/salary-slip.js?v=20261208a"></script>
 <script src="/js/payroll.js?v=20261208a"></script>
+<script src="/js/attendance-register.js?v=20261209a"></script>
 <script src="/js/portal.js?v=20261121a"></script>
 <script src="/js/payments.js?v=20261121a"></script>
 <script src="/js/mdo.js?v=20261201b"></script>

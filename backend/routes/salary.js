@@ -395,6 +395,112 @@ module.exports = function registerSalaryRoutes(app, deps) {
     }
   });
 
+  // The attendance register: one calendar per employee for a month, built
+  // from the SAME calculateSalary() the register and calculator use -- the
+  // per-day grid and the money page can never disagree about which dates were
+  // what. View only: no in/out times here, because the biometric punches are
+  // not mapped to ERP user ids (see the note on the register route above), so
+  // the server has nothing honest to put in a time column yet. Status per day
+  // comes only from approved leave_requests, in this priority order: Holiday,
+  // Week off, Half day leave, Full day leave (paid vs unpaid), WFH (paid vs
+  // chargeable), else Present -- a working day with nothing on record, not a
+  // verified punch. Extra working (CW) is an overlay on top of whatever the
+  // day already is, since a person can work extra on a Sunday or a holiday.
+  app.get('/api/salary/attendance-register', requireAuth, async (req, res) => {
+    if (guard(req, res)) return;
+
+    const year = Number(req.query.year);
+    const month = Number(req.query.month);
+    if (!Number.isInteger(year) || year < 2000 || year > 2100 ||
+        !Number.isInteger(month) || month < 1 || month > 12) {
+      return res.status(400).json({ error: 'Pick a month' });
+    }
+
+    try {
+      const [employees] = await db.query(
+        `SELECT id, name, department FROM users
+          WHERE role <> 'client' AND client_id IS NULL
+          ORDER BY name`);
+
+      const days = daysInMonth(year, month);
+      const first = `${year}-${pad(month)}-01`;
+      const last = `${year}-${pad(month)}-${pad(days)}`;
+
+      const [all] = await db.query(
+        `SELECT id, user_id, leave_type, from_date, to_date, dates_json, status
+           FROM leave_requests
+          WHERE status = 'approved'
+            AND from_date <= DATE_ADD(?, INTERVAL 1 MONTH)
+            AND (to_date IS NULL OR to_date >= DATE_SUB(?, INTERVAL 1 MONTH))`,
+        [last, first]);
+      const byUser = new Map();
+      for (const r of all) {
+        if (!byUser.has(r.user_id)) byUser.set(r.user_id, []);
+        byUser.get(r.user_id).push(r);
+      }
+
+      const weekOff = weekOffsFor(year, month);
+      const weekOffSet = new Set(weekOff.dates);
+      const [holidays] = await db.query(
+        `SELECT DATE_FORMAT(holiday_date, '%Y-%m-%d') AS date, name
+           FROM holidays WHERE holiday_date BETWEEN ? AND ? ORDER BY holiday_date`,
+        [first, last]);
+      const holidayMap = new Map(holidays.map(h => [h.date, h.name]));
+
+      const employeesOut = employees.map(e => {
+        const r = calculateSalary(days, year, month, (byUser.get(e.id) || []).map(rowToRecord));
+
+        // First N (the free quota) are the paid/free ones; the dates arrays
+        // come back sorted, so this is the same split calculateSalary itself
+        // made when it counted paid vs unpaid, pl vs wfh-excess.
+        const plDates = r.leave.dates.slice(0, r.leave.paid);
+        const aDates = r.leave.dates.slice(r.leave.paid);
+        const pwfhDates = r.wfh.dates.slice(0, r.wfh.allowed);
+        const wfhDates = r.wfh.dates.slice(r.wfh.allowed);
+        const hlDates = r.halfDay.dates;
+        const cwByDate = new Map(r.extraWorking.days.map(d => [d.date, d]));
+
+        const dayOf = iso => {
+          if (holidayMap.has(iso)) return { status: 'H', label: holidayMap.get(iso) };
+          if (weekOffSet.has(iso)) return { status: 'WO' };
+          if (hlDates.includes(iso)) return { status: 'HL' };
+          if (plDates.includes(iso)) return { status: 'PL' };
+          if (aDates.includes(iso)) return { status: 'A' };
+          if (pwfhDates.includes(iso)) return { status: 'PWFH' };
+          if (wfhDates.includes(iso)) return { status: 'WFH' };
+          return { status: 'P' };
+        };
+
+        const daysOut = {};
+        for (let d = 1; d <= days; d++) {
+          const iso = `${year}-${pad(month)}-${pad(d)}`;
+          const base = dayOf(iso);
+          const cw = cwByDate.get(iso);
+          daysOut[iso] = cw ? { ...base, cw: { minutes: cw.minutes, kind: cw.kind } } : base;
+        }
+
+        return {
+          id: e.id, name: e.name, department: e.department || '',
+          days: daysOut,
+          summary: {
+            p: days - r.leave.dates.length - r.halfDay.dates.length - r.wfh.dates.length
+                 - weekOff.total - holidays.length,
+            pl: plDates.length, a: aDates.length, hl: hlDates.length,
+            pwfh: pwfhDates.length, wfh: wfhDates.length,
+            wo: weekOff.total, h: holidays.length,
+            cw: r.extraWorking.totalDayValue,
+          },
+          needsAnswer: (r.ignored || []).filter(i => i.needsAnswer).length,
+        };
+      });
+
+      res.set('Cache-Control', 'no-store');
+      res.json({ month: `${year}-${pad(month)}`, daysInMonth: days, weekOff, holidays, employees: employeesOut });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // The calculation. Reads only; the salary comes in with the request.
   app.get('/api/salary/calculate', requireAuth, async (req, res) => {
     if (guard(req, res)) return;
