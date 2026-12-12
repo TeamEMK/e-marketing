@@ -13,7 +13,7 @@
 // ══════════════════════════════════════════════════════
 
 let PR_DATA = null;                  // the last /register response
-let PR_TYPED = { p: {}, wo: {}, basic: {}, payable: {}, extra: {}, reason: {}, advance: {}, advanceReason: {} };
+let PR_TYPED = { p: {}, wo: {}, basic: {}, payable: {}, extra: {}, reason: {}, advance: {}, advanceGiven: {}, advanceReason: {} };
 
 const prEsc = s => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -44,12 +44,12 @@ function prAllExtra() {
 }
 function prLoadExtra(month) {
   const m = prAllExtra()[month] || {};
-  const extra = {}, reason = {}, advance = {}, advanceReason = {};
+  const extra = {}, reason = {}, advance = {}, advanceGiven = {}, advanceReason = {};
   for (const id of Object.keys(m)) {
     extra[id] = m[id].amount; reason[id] = m[id].reason; advance[id] = m[id].advance;
-    advanceReason[id] = m[id].advanceReason;
+    advanceGiven[id] = m[id].advanceGiven; advanceReason[id] = m[id].advanceReason;
   }
-  return { extra, reason, advance, advanceReason };
+  return { extra, reason, advance, advanceGiven, advanceReason };
 }
 
 // A single person's extra pay / advance for one month, read straight from
@@ -64,6 +64,7 @@ function prExtraFor(userId, month) {
     amount: row ? prNum(row.amount) : 0,
     reason: row ? String(row.reason || '').trim() : '',
     advance: row ? prNum(row.advance) : 0,
+    advanceGiven: row ? prNum(row.advanceGiven) : 0,
     advanceReason: row ? String(row.advanceReason || '').trim() : '',
   };
 }
@@ -71,12 +72,13 @@ function prSaveExtra() {
   try {
     const all = prAllExtra();
     const m = {};
-    const ids = new Set([...Object.keys(PR_TYPED.extra), ...Object.keys(PR_TYPED.advance)]);
+    const ids = new Set([...Object.keys(PR_TYPED.extra), ...Object.keys(PR_TYPED.advance), ...Object.keys(PR_TYPED.advanceGiven)]);
     for (const id of ids) {
       const amount = PR_TYPED.extra[id], reason = PR_TYPED.reason[id], advance = PR_TYPED.advance[id],
-            advanceReason = PR_TYPED.advanceReason[id];
-      if (prNum(amount) > 0 || prNum(advance) > 0 || String(reason || '').trim() || String(advanceReason || '').trim()) {
-        m[id] = { amount, reason, advance, advanceReason };
+            advanceGiven = PR_TYPED.advanceGiven[id], advanceReason = PR_TYPED.advanceReason[id];
+      if (prNum(amount) > 0 || prNum(advance) > 0 || prNum(advanceGiven) > 0 ||
+          String(reason || '').trim() || String(advanceReason || '').trim()) {
+        m[id] = { amount, reason, advance, advanceGiven, advanceReason };
       }
     }
     if (Object.keys(m).length) all[PR_DATA.month] = m; else delete all[PR_DATA.month];
@@ -109,7 +111,8 @@ async function prLoad() {
   // was typed for that person last time.
   const kept = prLoadExtra(r.month);
   PR_TYPED = { p: {}, wo: {}, basic: prLoadSalaries(), payable: {},
-               extra: kept.extra, reason: kept.reason, advance: kept.advance, advanceReason: kept.advanceReason };
+               extra: kept.extra, reason: kept.reason, advance: kept.advance,
+               advanceGiven: kept.advanceGiven, advanceReason: kept.advanceReason };
   for (const row of r.rows) PR_TYPED.wo[row.id] = r.weekOff.total;
   prRender();
 }
@@ -196,9 +199,11 @@ const prNeedsReason = row => prExtra(row) > 0 && !prReason(row);
 // Advance has the same rule, with its own reason -- a cash advance and a flat
 // extra pay against the same person in the same month are different things,
 // and one reason field shared between them would overwrite whichever was
-// typed second.
+// typed second. The reason is tied to GIVING the advance, not to each
+// month's EMI recovering it -- nobody re-explains a loan every time they
+// repay a piece of it.
 const prAdvanceReason = row => String(PR_TYPED.advanceReason[row.id] || '').trim();
-const prAdvanceNeedsReason = row => prAdvance(row) > 0 && !prAdvanceReason(row);
+const prAdvanceNeedsReason = row => prAdvanceGiven(row) > 0 && !prAdvanceReason(row);
 const prAnyNeedsReason = row => prNeedsReason(row) || prAdvanceNeedsReason(row);
 
 // The money half of the working. Every piece is a day count turned into rupees
@@ -212,7 +217,31 @@ const prOvertime = row => Math.round(prRate(row) * row.cw * 100) / 100;
 const prWfhCut = row => Math.round(prRate(row) * (row.wfhCutDays || 0) * 100) / 100;
 const prAbsentCut = row => Math.round(prRate(row) * row.a * 100) / 100;
 const prHalfCut = row => Math.round(prRate(row) * (row.halfDayCutDays || 0) * 100) / 100;
+// Advance EMI is this month's recovery cut -- it reduces CTC, same as the old
+// single Advance field always did. Advance Given is a new cash advance paid
+// out this month -- it does NOT touch CTC on its own; it only adds to the
+// running balance that EMIs then pay down over the months that follow.
 const prAdvance = row => prNum(PR_TYPED.advance[row.id]);
+const prAdvanceGiven = row => prNum(PR_TYPED.advanceGiven[row.id]);
+// Running total across every month on record for this person, not just the
+// one on screen -- "how much is still owed" has to survive the page moving on
+// to next month's register, or it is not a ledger, just another typed box.
+function prAdvanceBalance(row) { return prAdvanceBalanceAsOf(row.id, PR_DATA.month); }
+
+// Same math, but for any employee/month -- not just the Register's own
+// currently-loaded month -- so the Salary Calculator and the printed slip can
+// show the same running balance without needing the Register opened first.
+function prAdvanceBalanceAsOf(userId, month) {
+  const all = prAllExtra();
+  let balance = 0;
+  for (const m of Object.keys(all)) {
+    if (m > month) continue;
+    const rec = all[m][userId];
+    if (!rec) continue;
+    balance += prNum(rec.advanceGiven) - prNum(rec.advance);
+  }
+  return Math.round(balance * 100) / 100;
+}
 
 // A money cell, with the day count that produced it kept beside it.
 //
@@ -276,7 +305,7 @@ const PR_COL = {
   cwdays: r => r.cw, adays: r => r.a, hldays: r => r.hl, wfh: r => r.wfhExcess,
   payable: prPayable, basic: r => prNum(PR_TYPED.basic[r.id]), earned: prEarned,
   cw: prOvertime, wfhamt: prWfhCut, a: prAbsentCut, hl: prHalfCut,
-  advance: prAdvance, extra: prExtra, ctc: prCtc,
+  advance: prAdvance, advanceGiven: prAdvanceGiven, advanceBalance: prAdvanceBalance, extra: prExtra, ctc: prCtc,
 };
 
 function prVisible() {
@@ -335,10 +364,16 @@ function prRender() {
   // flat extra pay against the same person in the same month must not share
   // one box, or typing the second overwrites the first.
   const advanceReasonCell = row => `<input class="pr-in pr-in-text${prAdvanceNeedsReason(row) ? ' pr-missing' : ''}"
-       placeholder="${prAdvance(row) > 0 ? 'Reason required' : '—'}"
-       title="${prAdvance(row) > 0 ? 'Say why this advance was given' : 'Only needed when there is an advance'}"
+       placeholder="${prAdvanceGiven(row) > 0 ? 'Reason required' : '—'}"
+       title="${prAdvanceGiven(row) > 0 ? 'Say why this advance was given' : 'Only needed when an advance is given'}"
        value="${prEsc(PR_TYPED.advanceReason[row.id] || '')}"
        oninput="prType('advanceReason',${row.id},this.value)">`;
+
+  const balanceCell = row => {
+    const bal = prAdvanceBalance(row);
+    return bal > 0 ? `<span class="pr-bad">${prRs(bal)}</span>` : bal < 0
+      ? `<span class="pr-good">${prRs(bal)}</span>` : '<span class="pr-dim">—</span>';
+  };
 
   const shown = prVisible();
   const body = shown.map(row => {
@@ -376,7 +411,9 @@ function prRender() {
       <td class="pr-c pr-money" title="${row.wfhExcess} WFH day(s) beyond the free one, half a day's pay each">${money(prWfhCut(row), row.wfhExcess, 'pr-bad', 'd')}</td>
       <td class="pr-c pr-money" title="${row.a} absent day(s), a full day's pay each">${money(prAbsentCut(row), row.a, 'pr-bad', 'd')}</td>
       <td class="pr-c pr-money" title="${row.hl} half day(s), half a day's pay each">${money(prHalfCut(row), row.hl, 'pr-bad', ' HL')}</td>
+      <td class="pr-c">${cell('advanceGiven', row, PR_TYPED.advanceGiven[row.id], '84px')}</td>
       <td class="pr-c">${cell('advance', row, PR_TYPED.advance[row.id], '84px')}</td>
+      <td class="pr-c pr-advance-balance">${balanceCell(row)}</td>
       <td class="pr-c pr-advance-reason">${advanceReasonCell(row)}</td>
       <td class="pr-c">${cell('extra', row, PR_TYPED.extra[row.id], '84px')}</td>
       <td class="pr-c pr-reason">${reasonCell(row)}</td>
@@ -440,7 +477,7 @@ function prRender() {
         <th colspan="4">Other days</th>
         <th rowspan="2" class="pr-pay pr-sortable" title="Same as TOTAL DAYS by default -- WFH no longer reduces it, see WFH Amount. Overridable on its own. Click to sort." onclick="prSort('payable')">PAYABLE<br>DAYS</th>
         <th colspan="3">Money earned  ( + )</th>
-        <th colspan="5">Money deducted  ( − )</th>
+        <th colspan="7">Money deducted  ( − )</th>
         <th colspan="2">Extra pay  ( + )</th>
         <th rowspan="2" class="pr-ctc pr-sortable" title="Earned + CW + extra pay − WFH − absent − half day − advance. Click to sort." onclick="prSort('ctc')">MONTHLY<br>CTC</th>
       </tr>
@@ -461,8 +498,10 @@ function prRender() {
         ${th('wfhamt', 'WFH Amount', 'Half a day\'s pay for each WFH day beyond the free one. Click to sort.')}
         ${th('a', 'Absent Amount', 'A full day\'s pay for each absent day. Click to sort.')}
         ${th('hl', 'HL Amount', 'Half a day\'s pay for each half day. Click to sort.')}
-        ${th('advance', 'Advance', 'Cash already taken against this month. Type it in. Click to sort.')}
-        <th title="Required whenever there is an advance">Advance Reason</th>
+        ${th('advanceGiven', 'Advance Given', 'A new cash advance paid out this month -- adds to the running balance below, does not touch this month\'s CTC on its own. Type it in. Click to sort.')}
+        ${th('advance', 'Advance EMI', 'This month\'s recovery cut against an advance already given -- reduces CTC. Type it in. Click to sort.')}
+        ${th('advanceBalance', 'Advance Balance', 'Running total: everything given so far minus everything recovered (EMI) so far. Click to sort.')}
+        <th title="Required whenever a new advance is given">Advance Reason</th>
         ${th('extra', 'Extra Pay', 'A flat amount on top — a bonus, an incentive, an arrear. Not per day. Click to sort.')}
         <th title="Required whenever there is extra pay">Reason</th>
       </tr></thead>
@@ -478,14 +517,20 @@ function prRender() {
       rupee figure further along, so none of it hides inside another column. One paid
       leave a month is free, and not taking it pays the bonus day.
       <br><strong>Money:</strong> Basic ÷ ${r.daysInMonth} × payable days = <strong>Earned</strong>,
-      then + CW + extra pay − WFH − absent − half day − advance = <strong>Monthly CTC</strong>.
+      then + CW + extra pay − WFH − absent − half day − <strong>advance EMI</strong> = <strong>Monthly CTC</strong>.
       CW (compensatory work, i.e. extra working): under 3 hours on a date earns nothing, 3 to 6 hours is half a day,
       above 6 hours a full day. One WFH day a month is free; each one beyond that
       costs half a day. A half day costs half a day's pay.
+      <br><strong>Advance:</strong> Advance Given is cash paid out this month — it does not touch CTC by
+      itself, it only adds to the balance. Advance EMI is this month's recovery cut against that
+      balance — it does reduce CTC. <strong>Advance Balance</strong> is the running total (everything given,
+      minus everything recovered) across every month on record for that person, so it keeps meaning after the
+      register moves on to the next month.
       <br>These are the same rules the Salary Calculator applies, and the two pages agree
-      person by person. P, WO and payable can be typed over. Extra pay and advance each need
+      person by person. P, WO and payable can be typed over. Extra pay and a new advance each need
       their own reason before the CSV will download. Basic salaries stay in this browser and carry to the
-      next month; extra pay and advance are kept against this month alone. Nothing here
+      next month; extra pay, advance given and EMI are entered against the month they happen in, but the
+      Advance Balance is worked out from every month typed so far. Nothing here
       is ever sent to the server.
     </div>
 
@@ -624,7 +669,7 @@ function prType(kind, id, value) {
   if (kind === 'payable') PR_TYPED.payable[id] = value === '' ? null : prNum(value);
   else PR_TYPED[kind][id] = value;
   if (kind === 'basic') prSaveSalaries();
-  if (kind === 'extra' || kind === 'reason' || kind === 'advance' || kind === 'advanceReason') prSaveExtra();
+  if (kind === 'extra' || kind === 'reason' || kind === 'advance' || kind === 'advanceGiven' || kind === 'advanceReason') prSaveExtra();
 
   // By id, not by index: with a filter or a sort on, the row's position in
   // PR_DATA.rows is no longer its position on screen.
@@ -649,13 +694,23 @@ function prType(kind, id, value) {
       }
       prShowMissing();
     }
-    if (kind === 'advance' || kind === 'advanceReason') {
+    if (kind === 'advanceGiven' || kind === 'advanceReason') {
       const box = tr.querySelector('.pr-advance-reason .pr-in');
       if (box) {
         box.classList.toggle('pr-missing', prAdvanceNeedsReason(row));
-        box.placeholder = prAdvance(row) > 0 ? 'Reason required' : '—';
+        box.placeholder = prAdvanceGiven(row) > 0 ? 'Reason required' : '—';
       }
       prShowMissing();
+    }
+    // Both sides of the ledger move the balance, so either one typed has to
+    // redraw it -- not just the side that happened to change.
+    if (kind === 'advance' || kind === 'advanceGiven') {
+      const bal = tr.querySelector('.pr-advance-balance');
+      if (bal) {
+        const b = prAdvanceBalance(row);
+        bal.innerHTML = b > 0 ? `<span class="pr-bad">${prRs(b)}</span>` : b < 0
+          ? `<span class="pr-good">${prRs(b)}</span>` : '<span class="pr-dim">—</span>';
+      }
     }
     // Every money cell is the per-day rate times a day count, so typing a
     // salary — or anything that moves payable days — changes all of them, not
@@ -710,13 +765,15 @@ function prExport() {
   const lines = [['Employee Name', 'Department', 'P', 'PL', 'PWFH', 'WO', 'Bonus', 'TOTAL DAYS',
                   'CW Days', 'Absent Days', 'HL Days', 'WFH', 'PAYABLE DAYS',
                   'Basic Salary', 'Earned', 'CW Amount', 'WFH Amount', 'Absent Amount',
-                  'HL Amount', 'Advance', 'Advance Reason', 'Extra Pay', 'Reason', 'Monthly CTC'].join(',')];
+                  'HL Amount', 'Advance Given', 'Advance EMI', 'Advance Balance', 'Advance Reason',
+                  'Extra Pay', 'Reason', 'Monthly CTC'].join(',')];
   const shown = prVisible();
   for (const row of shown) {
     lines.push([row.name, row.department, prP(row), row.pl, prPaidWfh(row), prNum(PR_TYPED.wo[row.id]),
       row.bonusDays || 0, prTotalDays(row), row.cw, row.a, row.hl, row.wfhExcess, prPayable(row),
       prNum(PR_TYPED.basic[row.id]) || '', prEarned(row) || '', prOvertime(row) || '',
-      prWfhCut(row) || '', prAbsentCut(row) || '', prHalfCut(row) || '', prAdvance(row) || '',
+      prWfhCut(row) || '', prAbsentCut(row) || '', prHalfCut(row) || '', prAdvanceGiven(row) || '',
+      prAdvance(row) || '', prAdvanceBalance(row) || '',
       prAdvanceReason(row), prExtra(row) || '', prReason(row), prCtc(row) || ''].map(q).join(','));
   }
   // The month and the divisor travel with the file: a CTC column means nothing
@@ -724,7 +781,8 @@ function prExport() {
   lines.push('');
   lines.push(q(`${prMonthName(r.month)} — ${r.daysInMonth} days, ${r.weekOff.total} week offs ` +
     `(every Sunday plus the last Saturday). Payable days = P + PL + WO + bonus (same as TOTAL DAYS). ` +
-    `Monthly CTC = Basic / ${r.daysInMonth} x payable days + overtime + extra pay - WFH - absent - half day - advance.`));
+    `Monthly CTC = Basic / ${r.daysInMonth} x payable days + overtime + extra pay - WFH - absent - half day - advance EMI. ` +
+    `Advance Given does not change CTC by itself -- it only adds to the balance that future EMIs pay down.`));
   if (shown.length !== r.rows.length) {
     // A partial sheet must say so, or it reads as the whole payroll.
     lines.push(q(`Filtered: ${shown.length} of ${r.rows.length} employees` +

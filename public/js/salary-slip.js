@@ -130,7 +130,7 @@ function salPrintSlip() {
   // layered on here exactly the way the Register's own prCtc() layers them
   // onto its earned/payable total, so the slip matches what the Register
   // would show for the same person and month.
-  const reg = r.registerExtra || { amount: 0, reason: '', advance: 0 };
+  const reg = r.registerExtra || { amount: 0, reason: '', advance: 0, advanceGiven: 0, balance: 0 };
 
   const earnings = [
     ['Fixed Monthly Salary', '', r.monthlySalary],
@@ -147,7 +147,7 @@ function salPrintSlip() {
       `(${r.wfh.excess} × ₹${slipRs(halfRate)})`, r.wfh.deduction],
     r.halfDay.deduction && ['Half-Day Leave Deduction',
       `(${r.halfDay.total} × ₹${slipRs(halfRate)})`, r.halfDay.deduction],
-    reg.advance && ['Advance', reg.advanceReason || 'No reason recorded on the Payroll Register', reg.advance],
+    reg.advance && ['Advance EMI', reg.advanceReason || 'No reason recorded on the Payroll Register', reg.advance],
   ].filter(Boolean);
 
   const sum = rows => rows.reduce((s, x) => s + x[2], 0);
@@ -159,7 +159,7 @@ function salPrintSlip() {
 
   const needsAnswer = (r.ignored || []).filter(i => i.needsAnswer).length;
   const extraNoReason = reg.amount > 0 && !reg.reason;
-  const advanceNoReason = reg.advance > 0 && !reg.advanceReason;
+  const advanceNoReason = reg.advanceGiven > 0 && !reg.advanceReason;
 
   document.getElementById('salSlip').innerHTML = `
     <main class="slip">
@@ -266,9 +266,11 @@ function salPrintSlip() {
         <div class="words"><strong>Amount in Words:</strong> ${slipAmountInWords(netPayable)}.</div>
       </div>
 
+      ${reg.advanceGiven ? `<div class="note">Note: ₹${slipRs(reg.advanceGiven)} was given as a cash advance this month (${reg.advanceReason || 'no reason recorded'}) -- it is not included in the earnings above, only recorded against the balance below.</div>` : ''}
+      ${reg.balance ? `<div class="note">Outstanding advance balance after this month: ₹${slipRs(reg.balance)}.</div>` : ''}
       ${needsAnswer ? `<div class="note warn">Note: ${needsAnswer} record(s) for this month could not be read and are not included above.</div>` : ''}
       ${extraNoReason ? `<div class="note warn">Note: ₹${slipRs(reg.amount)} of extra pay above has no reason recorded on the Payroll Register.</div>` : ''}
-      ${advanceNoReason ? `<div class="note warn">Note: ₹${slipRs(reg.advance)} of advance above has no reason recorded on the Payroll Register.</div>` : ''}
+      ${advanceNoReason ? `<div class="note warn">Note: ₹${slipRs(reg.advanceGiven)} of advance given above has no reason recorded on the Payroll Register.</div>` : ''}
 
       <footer>
         <div>
