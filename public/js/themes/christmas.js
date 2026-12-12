@@ -318,12 +318,75 @@ ThemeDecor.register('christmas', function (d) {
   }
   S = -0.001;
 
+  // The song the user chose (a 9-second clip), looping for as long as the festival sound is on (the 🔊 switch
+  // by the dashboard) and the tab is in view. The same player as Diwali's (diwali.js): decoded once ahead in
+  // an offline context and looped through Web Audio, so the clip repeats without a gap, with a quick fade in
+  // and out. It is fetched as the theme starts when the sound is already on, otherwise quietly a few seconds
+  // in (150 KB), so turning the sound on plays it at once. Browsers hold audio back until the page has been
+  // clicked: the first click or key wakes it (tuneWake), frame() asks again each second, and a chip says so.
+  // The clip is about half as loud as Diwali's, hence the higher gain (TUNE_GAIN), so both sound alike.
+  var TUNE_URL = '/audio/themes/christmas-tune.mp3', TUNE_GAIN = 0.65;
+  var tune = { ac: null, buf: null, src: null, gain: null, loading: false, failed: false, asked: 0, bytes: null };
+  function tuneFetch() { if (!tune.bytes) tune.bytes = fetch(TUNE_URL).then(function (r) { return r.arrayBuffer(); }); return tune.bytes; }
+  function tuneDecode() {
+    if (tune.buf || tune.loading || tune.failed) return;
+    var O = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    var dc = O ? new O(2, 1, 44100) : tune.ac;
+    if (!dc) return;
+    tune.loading = true;
+    tuneFetch().then(function (a) { return dc.decodeAudioData(a); })
+      .then(function (b) { tune.buf = b; tune.loading = false; }, function () { tune.loading = false; tune.failed = true; });
+  }
+  function tuneLoad() {
+    var C = window.AudioContext || window.webkitAudioContext;
+    if (!C) { tune.failed = true; return false; }
+    if (!tune.ac) tune.ac = new C();
+    tuneDecode();
+    return true;
+  }
+  if (ThemeDecor.soundOn && ThemeDecor.soundOn()) tuneLoad();
+  var tunePrefetch = setTimeout(tuneDecode, 3000);
+  function tuneOn() {
+    if (!tuneLoad()) return;
+    if (tune.ac.state === 'suspended' && Date.now() - tune.asked > 1000) { tune.asked = Date.now(); tune.ac.resume(); }
+    if (!tune.buf || tune.src) return;
+    var g = tune.ac.createGain(), s = tune.ac.createBufferSource(), now = tune.ac.currentTime;
+    s.buffer = tune.buf; s.loop = true;
+    g.gain.setValueAtTime(0, now); g.gain.linearRampToValueAtTime(TUNE_GAIN, now + 0.4);
+    s.connect(g); g.connect(tune.ac.destination); s.start(now);
+    tune.src = s; tune.gain = g;
+  }
+  function tuneOff() {
+    if (!tune.src) return;
+    var now = tune.ac.currentTime, gg = tune.gain.gain;
+    gg.cancelScheduledValues(now); gg.setValueAtTime(gg.value, now); gg.linearRampToValueAtTime(0, now + 0.6);
+    tune.src.stop(now + 0.65); tune.src = null;
+  }
+  // frame() stops while the tab is hidden, so the song is stopped from here then (frame() starts it again)
+  function tuneHidden() { if (document.hidden) tuneOff(); }
+  document.addEventListener('visibilitychange', tuneHidden);
+  function tuneWake() { if (tune.ac && tune.ac.state === 'suspended') tune.ac.resume(); }
+  var tapChip = document.createElement('div');
+  tapChip.className = 'td-item xm-tap';
+  tapChip.textContent = '🔊 Tap anywhere to play the song';
+  d.layer.appendChild(tapChip);
+  document.addEventListener('pointerdown', tuneWake, true);
+  document.addEventListener('keydown', tuneWake, true);
+
   return {
     scale: 0.75, // flakes are small and crisp, so this one keeps more resolution
+    stop: function () {
+      clearTimeout(tunePrefetch); document.removeEventListener('visibilitychange', tuneHidden);
+      document.removeEventListener('pointerdown', tuneWake, true); document.removeEventListener('keydown', tuneWake, true);
+      tuneOff(); if (tune.ac) { var ac = tune.ac; setTimeout(function () { ac.close(); }, 800); }
+    },
     frame: function (ctx, dt, w, h) {
       t += dt; T += dt;
       place(w, h);
       story(ctx, dt);
+      var tuneWant = ThemeDecor.soundOn && ThemeDecor.soundOn() && !document.hidden && !tune.failed;
+      if (tuneWant) tuneOn(); else tuneOff();
+      tapChip.classList.toggle('xm-tap-on', !!(tuneWant && tune.ac && tune.ac.state === 'suspended'));
 
       // speech: a line every few seconds, shown for a while, alternating
       if (sayLeft > 0) { sayLeft -= dt; if (sayLeft <= 0) say.classList.remove('sl-show'); }

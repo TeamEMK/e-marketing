@@ -47,6 +47,15 @@
 .xt-glow { transform-box:fill-box; transform-origin:center; animation:xt-glow 1.8s ease-in-out infinite alternate; }
 @keyframes xt-glow { from { opacity:.45; transform:scale(.88); } to { opacity:1; transform:scale(1.15); } }
 @media (prefers-reduced-motion: reduce) { .xt-light, .xt-glow { animation:none; } .td-xtree { transition:none; } }
+/* "Tap anywhere to play the song" (christmas.js): shown above the tree while the browser holds the song back
+   until the page has been clicked or touched; it takes no taps itself, any tap on the page starts the song */
+.xm-tap { position:absolute; left:78px; bottom:220px; z-index:3; pointer-events:none; white-space:nowrap; opacity:0; transform:translateY(6px);
+  font:600 12px/1 'Inter',sans-serif; color:#B91C1C; padding:7px 12px; border-radius:999px; background:#fff;
+  box-shadow:0 0 0 1.5px #DC2626, 0 6px 14px -6px rgba(0,0,0,.3); transition:opacity .3s, transform .3s, translate .3s var(--ease); }
+.xm-tap.xm-tap-on { opacity:1; transform:none; animation:xm-tap 1.4s ease-in-out infinite alternate; }
+@keyframes xm-tap { to { box-shadow:0 0 0 1.5px #F5C518, 0 0 16px rgba(245,197,24,.8); } }
+.sidebar:hover ~ #themeDecor .xm-tap { translate:172px 0; }
+@media (prefers-reduced-motion: reduce) { .xm-tap.xm-tap-on { animation:none; } }
 
 /* Christmas Eve by the tree: Santa down the chimney, a present, a teddy (js/themes/christmas.js) */
 .xs-house { left:240px; bottom:0; width:200px; filter:drop-shadow(0 4px 6px rgba(0,0,0,.2)); transition:translate .3s var(--ease); }
