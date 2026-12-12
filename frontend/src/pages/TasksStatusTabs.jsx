@@ -7,7 +7,9 @@ import { useEffect, useState } from 'react';
 import { legacy } from '../lib/app.js';
 import { useTabInd } from '../components/TabInd.jsx';
 
-const TABS = [['all', 'statusTabAll', 'All'], ['pending', 'statusTabPending', 'Pending'], ['upcoming', 'statusTabUpcoming', 'Upcoming'],
+const TABS = [['all', 'statusTabAll', 'All'], ['pending', 'statusTabPending', 'Pending'],
+  ['upcoming', 'statusTabUpcoming', 'Upcoming - This month'],
+  ['upcomingLater', 'statusTabUpcomingLater', 'Upcoming', 'Due next month or later'],
   ['completed', 'statusTabCompleted', 'Completed'],
   ['reasonmissing', 'statusTabReason', '⚠ Reason missing', 'Delegation tasks finished after their due date with no reason given yet']];
 

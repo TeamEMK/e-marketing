@@ -564,7 +564,8 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       <div class="tab-group">
         <div class="tab" id="statusTabAll" onclick="filterTaskStatus('all',this)">All</div>
         <div class="tab active" id="statusTabPending" onclick="filterTaskStatus('pending',this)">Pending</div>
-        <div class="tab" id="statusTabUpcoming" onclick="filterTaskStatus('upcoming',this)">Upcoming</div>
+        <div class="tab" id="statusTabUpcoming" onclick="filterTaskStatus('upcoming',this)">Upcoming - This month</div>
+        <div class="tab" id="statusTabUpcomingLater" onclick="filterTaskStatus('upcomingLater',this)" title="Due next month or later">Upcoming</div>
         <div class="tab" id="statusTabCompleted" onclick="filterTaskStatus('completed',this)">Completed</div>
         <div class="tab" id="statusTabReason" onclick="filterTaskStatus('reasonmissing',this)" title="Delegation tasks finished after their due date with no reason given yet">⚠ Reason missing</div>
       </div>
@@ -4195,11 +4196,11 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
 <script src="/js/access.js?v=20261212a"></script>
 <script src="/js/inventory.js?v=20261121c"></script>
 <script src="/js/hrm.js?v=20261113a"></script>
-<script src="/js/react-bridge.js?v=20261211d"></script>
+<script src="/js/react-bridge.js?v=20261212a"></script>
 <script src="/js/dashboard.js?v=20261121a"></script>
 <script src="/js/amber-ui.js?v=20261107a"></script>
 <script src="/js/sidebar-search.js?v=20261117a"></script>
-<script src="/js/tasks.js?v=20261117a"></script>
+<script src="/js/tasks.js?v=20261212a"></script>
 <script src="/js/tasks-report.js?v=20261107b"></script>
 <script src="/js/users.js?v=20261124b"></script>
 <script src="/js/helpers.js?v=20261117a"></script>
