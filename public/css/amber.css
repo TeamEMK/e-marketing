@@ -272,6 +272,14 @@
 /* ── Top bar: title left, then search, buttons, bell, user switcher ───── */
 :root:not([data-theme]) .topbar{justify-content:flex-start;gap:10px;}
 :root:not([data-theme]) .topbar-title{margin-right:auto;}
+/* notify.css gives the bell its own margin-left:auto so it pins right even
+   under plain justify-content:space-between. Here the title's margin-right:auto
+   already does that job for the whole cluster after it -- a second auto-margin
+   on the bell just splits the free space into two gaps, one after the title
+   and one right before the bell, leaving visible dead space between Delegate
+   and the bell. Cancel it so all the free space collects in the one gap after
+   the title and the switcher/search/buttons/bell cluster stays tight. */
+:root:not([data-theme]) .nt-bell-wrap{margin-left:0;}
 :root:not([data-theme]) .topbar #dashBtns{gap:8px;flex-wrap:nowrap;}
 :root:not([data-theme]) .topbar #dashBtns .btn{padding:8px 13px;white-space:nowrap;}
 :root:not([data-theme]) #page-dashboard .dash-topbar{margin-bottom:16px;}
