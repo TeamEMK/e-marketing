@@ -313,6 +313,16 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
     </button>
     <div class="topbar-title" id="topbarTitle">Dashboard</div>
+    <!-- data-react: the "Dashboard:" switcher is React (frontend/src/pages/DashUserSwitcher.jsx), handed its list by dashboard.js; this markup is the fallback.
+         Ordered before the bell (2026-12-12, user's ask) so the bell lands at the
+         topbar's far right edge — .topbar is flex+space-between, so DOM order is
+         visual order here. -->
+    <div class="topbar-right" id="topbarActions" data-react="1" data-react-quiet="1" style="display:none;align-items:center;gap:8px">
+      <span style="font-size:13px;color:#64748b;font-weight:600;white-space:nowrap">👁 Dashboard:</span>
+      <select id="dashUserSwitcher" onchange="onDashUserSwitch(this.value)"
+        title="Open another user's dashboard"
+        style="padding:6px 12px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;font-family:'Inter',sans-serif;outline:none;color:#1e293b;background:#fff;font-weight:600;cursor:pointer;max-width:240px"></select>
+    </div>
     <!-- Notification bell. Sits outside #topbarActions on purpose — that block
          is hidden for most roles, and everybody has their own notifications.
          data-react: its button and panel are React (frontend/src/pages/NotifyBell.jsx),
@@ -328,13 +338,6 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
         </div>
         <div class="nt-panel-list" id="ntPanelList"></div>
       </div>
-    </div>
-    <!-- data-react: the "Dashboard:" switcher is React (frontend/src/pages/DashUserSwitcher.jsx), handed its list by dashboard.js; this markup is the fallback. -->
-    <div class="topbar-right" id="topbarActions" data-react="1" data-react-quiet="1" style="display:none;align-items:center;gap:8px">
-      <span style="font-size:13px;color:#64748b;font-weight:600;white-space:nowrap">👁 Dashboard:</span>
-      <select id="dashUserSwitcher" onchange="onDashUserSwitch(this.value)"
-        title="Open another user's dashboard"
-        style="padding:6px 12px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:13px;font-family:'Inter',sans-serif;outline:none;color:#1e293b;background:#fff;font-weight:600;cursor:pointer;max-width:240px"></select>
     </div>
   </div>
 
