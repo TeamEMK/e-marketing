@@ -2350,13 +2350,13 @@ app.get('/api/me', requireAuth, async (req, res) => {
       // EMK Credentials page: for the people on the list, also when an admin
       // opens one of their dashboards with the Dashboard switcher (view as).
       rows[0].canSeeEmkCredentials = BA_CREDENTIALS_VIEWER_IDS.includes(Number(req.session.userId));
-      // The Salary Calculator page. Deliberately NOT extended to an admin who
-      // is "viewing as" one of these people, unlike the line above: that would
-      // hand everyone's pay to anyone who can use the Dashboard switcher. The
-      // route behind the page makes the same check, so this only hides a page
+      // The Salary Calculator / Payroll Register / Attendance Register pages.
+      // Deliberately NOT extended to an admin who is "viewing as" one of
+      // these people, unlike the line above: that would hand everyone's pay
+      // to anyone who can use the Dashboard switcher. The route behind each
+      // page makes the same check (canSeeSalary), so this only hides a page
       // that would refuse to load anyway.
-      rows[0].canSeeSalary = !req.session.impersonatedBy &&
-        SALARY_VIEWER_IDS.includes(Number(req.session.userId));
+      rows[0].canSeeSalary = await canSeeSalary(req.session);
     } catch (e) {
       rows[0].canApprovePayments = false;
       rows[0].canReviewMdoTasks  = false; rows[0].canViewCreditCards = false;
@@ -4248,12 +4248,12 @@ app.post('/api/users/bulk', requireAuth, requireAdmin, async (req, res) => {
 });
 
 // Per-user permission overrides
-const VALID_UP_PAGES   = new Set(['dashboard','alltasks','approvals','mis','race','fms','fms-tasks','daily','clients','compliance','dailyreports','leaves','meetings','inventory','hrm','users','dms','paymentreq','feedback','creditcards','logs','leads','enquiry']);
+const VALID_UP_PAGES   = new Set(['dashboard','alltasks','approvals','mis','race','fms','fms-tasks','daily','clients','compliance','dailyreports','leaves','meetings','inventory','hrm','users','dms','paymentreq','feedback','creditcards','logs','leads','enquiry','salary']);
 // The edit_<page> keys carry the Access Control panel's "Editor" level for
 // features that have no individually gated buttons. They are stored now so the
 // choice survives; a page starts honouring it as soon as its controls are
 // wired to canDo('edit_<page>'). Keep this in sync with PERM_TREE in app.html.
-const VALID_UP_ACTIONS = new Set(['billing_name','crm_clients','add_clients','cc_view','cc_edit','cc_admin','edit_enquiry','admin_enquiry','edit_task','delete_task','create_task','create_checklist','approve_revision','bulk_approve','transfer_task','reopen_task','delete_leave','set_plan','hrm_schedule','hrm_update_status',
+const VALID_UP_ACTIONS = new Set(['billing_name','crm_clients','add_clients','cc_view','cc_edit','cc_admin','salary_view','edit_enquiry','admin_enquiry','edit_task','delete_task','create_task','create_checklist','approve_revision','bulk_approve','transfer_task','reopen_task','delete_leave','set_plan','hrm_schedule','hrm_update_status',
   'edit_dashboard','edit_mis','edit_race','edit_fms','edit_fms_tasks','edit_clients','edit_compliance','edit_dailyreports','edit_meetings','edit_inventory','edit_dms','edit_paymentreq','edit_feedback','edit_users','edit_creditcards','edit_logs',
   // Unlike most edit_<page> keys this one is genuinely enforced: every write
   // route in routes/leads.js checks it, so View really is read-only there.
@@ -8831,13 +8831,45 @@ const PEOPLE_SETTINGS = {
 //   5  Akhilesh Vyas
 const BA_CREDENTIALS_VIEWER_IDS = [5];
 
-// Who sees the Salary Calculator page (backend/routes/salary.js). Same rule as
-// the list above and for the same reason: production user ids, never names.
-// The page shows what a month's pay works out to from someone's approved leave,
-// WFH and extra-working records, so it is kept to the one person who runs
-// payroll. Nothing about it is grantable through Access Control.
+// Who sees the Salary Calculator, Payroll Register and Attendance Register
+// pages (backend/routes/salary.js — one flag for all three). Naman always has
+// it, hardcoded, same rule as the list above and for the same reason:
+// production user ids, never names, and nothing to seed.
 //   41  Naman Gupta
+// (2026-12-12) Anyone ELSE now gets it through Access Control instead of a
+// second hardcoded id — the user explicitly asked for that, to grant it
+// themselves without a code change each time. See canSeeSalary() below and
+// the 'salary' row in PERM_TREE (public/js/access.js).
 const SALARY_VIEWER_IDS = [41];
+
+// grantKey-style check (same shape as ccGrantLevel): the 'salary' page with
+// its 'salary_view' action, stored in users.user_permissions like any other
+// Access Control grant. No Editor/Admin tier — the three pages behind this
+// are either visible or not, there is nothing server-side to write (every
+// typed figure on the Payroll Register stays in the browser's own
+// localStorage, never sent here), so one grantKey is the whole permission.
+async function hasSalaryGrant(userId) {
+  try {
+    const [[row]] = await db.query('SELECT user_permissions FROM users WHERE id=?', [userId]);
+    const up = row && row.user_permissions ? JSON.parse(row.user_permissions) : null;
+    return !!(up && Array.isArray(up.pages) && up.pages.includes('salary') &&
+      Array.isArray(up.actions) && up.actions.includes('salary_view'));
+  } catch { return false; }
+}
+// The single gate every salary/payroll/attendance-register route and the
+// nav-visibility flag in /api/me both go through. Impersonation refuses it
+// outright no matter what, checked first: the Dashboard switcher makes
+// req.session.userId the employee being viewed, and without this an admin
+// could reach anyone's pay through it, role or grant notwithstanding.
+// (2026-12-12) Every admin now gets it too, the user's explicit call — same
+// shape as canViewCreditCards: admin role first, then Naman's hardcoded id,
+// then an Access Control grant for anyone else.
+async function canSeeSalary(session) {
+  if (session.impersonatedBy) return false;
+  if (session.role === 'admin') return true;
+  if (SALARY_VIEWER_IDS.includes(Number(session.userId))) return true;
+  return hasSalaryGrant(session.userId);
+}
 const PR_APPROVER_KEY = 'payment_approver_ids';
 
 // Same idea as PEOPLE_SETTINGS — a fixed set of people stored in app_settings —
@@ -12702,13 +12734,15 @@ require('./backend/routes/emk-credentials')(app, {
   viewerIds: BA_CREDENTIALS_VIEWER_IDS,
 });
 
-// Salary Calculator — a month's pay from approved leave, WFH and extra working,
-// for SALARY_VIEWER_IDS only (routes/salary.js). Reads leave_requests; writes
-// nothing, and stores no salary: the amount is typed in on the page.
+// Salary Calculator / Payroll Register / Attendance Register — a month's pay
+// from approved leave, WFH and extra working. Naman always has it
+// (SALARY_VIEWER_IDS); anyone else now goes through canSeeSalary(), which
+// also honours an Access Control grant (2026-12-12). Reads leave_requests;
+// writes nothing, and stores no salary: the amount is typed in on the page.
 require('./backend/routes/salary')(app, {
   db,
   requireAuth,
-  viewerIds: SALARY_VIEWER_IDS,
+  canSeeSalary,
 });
 
 // Leave & WFH Policy — everyone signs it once (routes/leave-policy.js).

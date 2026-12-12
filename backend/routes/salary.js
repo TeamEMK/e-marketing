@@ -274,15 +274,14 @@ function weekOffsFor(year, month) {
 }
 
 module.exports = function registerSalaryRoutes(app, deps) {
-  const { db, requireAuth, viewerIds } = deps;
+  const { db, requireAuth, canSeeSalary } = deps;
 
-  // An admin "viewing as" one of these people is refused too: the Dashboard
-  // switcher makes req.session.userId the employee's, and without this line
-  // every admin could reach everyone's pay through it.
-  const allowed = req => !req.session.impersonatedBy &&
-    viewerIds.includes(Number(req.session.userId));
-  const guard = (req, res) => {
-    if (allowed(req)) return false;
+  // canSeeSalary (server.js) covers Naman's hardcoded id, refuses outright
+  // during impersonation (the Dashboard switcher makes req.session.userId the
+  // employee's, and without that check every admin could reach everyone's pay
+  // through it), and also honours an Access Control grant for anyone else.
+  const guard = async (req, res) => {
+    if (await canSeeSalary(req.session)) return false;
     res.status(403).json({ error: 'Not available for your account' });
     return true;
   };
@@ -296,7 +295,7 @@ module.exports = function registerSalaryRoutes(app, deps) {
   // No active/inactive test is needed: Deactivate archives the row and DELETES
   // it, so anybody still in `users` is current.
   app.get('/api/salary/employees', requireAuth, async (req, res) => {
-    if (guard(req, res)) return;
+    if (await guard(req, res)) return;
     try {
       const [rows] = await db.query(
         `SELECT id, name, role, department FROM users
@@ -318,7 +317,7 @@ module.exports = function registerSalaryRoutes(app, deps) {
   // ERP users (0 of 40 emp_codes), and seven people work from home and never
   // punch at all, so the server has nothing honest to put in it.
   app.get('/api/salary/register', requireAuth, async (req, res) => {
-    if (guard(req, res)) return;
+    if (await guard(req, res)) return;
 
     const year = Number(req.query.year);
     const month = Number(req.query.month);
@@ -407,7 +406,7 @@ module.exports = function registerSalaryRoutes(app, deps) {
   // verified punch. Extra working (CW) is an overlay on top of whatever the
   // day already is, since a person can work extra on a Sunday or a holiday.
   app.get('/api/salary/attendance-register', requireAuth, async (req, res) => {
-    if (guard(req, res)) return;
+    if (await guard(req, res)) return;
 
     const year = Number(req.query.year);
     const month = Number(req.query.month);
@@ -503,7 +502,7 @@ module.exports = function registerSalaryRoutes(app, deps) {
 
   // The calculation. Reads only; the salary comes in with the request.
   app.get('/api/salary/calculate', requireAuth, async (req, res) => {
-    if (guard(req, res)) return;
+    if (await guard(req, res)) return;
 
     const userId = Number(req.query.userId);
     const year = Number(req.query.year);

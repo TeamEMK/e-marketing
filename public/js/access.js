@@ -203,6 +203,19 @@ const PERM_TREE = [
   { page: 'creditcards',  label: 'Credit Card Statement', icon: '💳', enforced: true, grantKey: 'cc_view',
     actions: [{ key: 'cc_edit', label: 'Upload & edit' }],
     adminActions: [{ key: 'cc_admin', label: 'Delete' }] },
+  // Salary Calculator + Payroll Register + Attendance Register, one flag for
+  // all three (2026-12-12). Every admin, and Naman specifically (hardcoded,
+  // server.js SALARY_VIEWER_IDS), has it regardless of what is set here — the
+  // same shape as canViewCreditCards. This row is for granting it to someone
+  // who is NEITHER: the level comes from its own grantKey, salary_view,
+  // checked by canSeeSalary() on every route behind these three pages.
+  // readOnly: every typed figure (basic salary, advance, extra pay) stays in
+  // the browser's own localStorage and is never sent to the server, so there
+  // is nothing here for an Editor/Admin tier to grant — View is the whole
+  // permission.
+  { page: 'salary',       label: 'Salary & Payroll', icon: '💰', enforced: true, readOnly: true, grantKey: 'salary_view',
+    note: 'Payroll Register, Salary Calculator and Attendance Register together. Every admin already has this, and Naman always does regardless of what is set here — grant it here only for someone who is neither.',
+    actions: [] },
   // `grantable:false`: its real gate lives outside this panel, so the dropdown
   // can only take access AWAY, never hand it out. Listed anyway so the feature
   // list matches the sidebar; leaving it out just makes the panel look broken.
