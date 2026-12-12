@@ -138,7 +138,24 @@ async function loadAllTasks() {
   const rangeParam = (dateFromVal || dateToVal)
     ? `${dateFromVal ? `&from=${dateFromVal}` : ''}${dateToVal ? `&to=${dateToVal}` : ''}`
     : '';
-  const data = await api(`/api/tasks?type=${fetchType}${mineParam}${rangeParam}`);
+  // "Delegate by Me" means everything I handed to someone else, and that has to
+  // include recurring checklists: their own author could not see them anywhere
+  // in the app, so a daily series set for a colleague could only be stopped by
+  // an admin. /api/tasks answers for one table at a time, so this is two calls
+  // merged; every row already carries its own `type`, which the Action buttons
+  // read. Checklists are still capped at today + 30 days by the server, so a
+  // long-running series does not bury the delegations.
+  let data;
+  if (tasksType === 'delegatebyme') {
+    const [del, chk] = await Promise.all([
+      api(`/api/tasks?type=delegation&mine=1${rangeParam}`),
+      api(`/api/tasks?type=checklist&mine=1${rangeParam}`),
+    ]);
+    const flat = r => (r && r.grouped) ? r.grouped.reduce((a, g) => a.concat(g.tasks || []), []) : ((r && r.tasks) || []);
+    data = { tasks: flat(del).concat(flat(chk)) };
+  } else {
+    data = await api(`/api/tasks?type=${fetchType}${mineParam}${rangeParam}`);
+  }
   if (seq !== _allTasksSeq) return;
 
   // Flatten all tasks — admin, HOD and PC get grouped response
@@ -196,17 +213,27 @@ async function loadAllTasks() {
     }
   }
 
-  // Admin / PC: float own tasks to the top — latest due-date first within each bucket.
-  if (isAdmin || isPC || canDo('admin_tasks')) {
-    const myId = String(ME.id);
-    allTasks.sort((a, b) => {
+  // Latest due date first, for everyone.
+  //
+  // This sort used to run for admin / PC only, so they saw the newest work at
+  // the top while everybody else got the server's ORDER BY due_date ASC --
+  // page one of three opened on the oldest rows and the recent ones were two
+  // pages away. The server's order is left alone on purpose: core.js and
+  // daily.js read the same endpoint and ascending is what they want.
+  //
+  // Admin / PC keep their extra rule, their own tasks ahead of everyone
+  // else's, which is only meaningful on a list that holds other people's rows.
+  const myId = String(ME.id);
+  const floatsOwnTasks = isAdmin || isPC || canDo('admin_tasks');
+  allTasks.sort((a, b) => {
+    if (floatsOwnTasks) {
       const aMine = String(a.assigned_to) === myId ? 0 : 1;
       const bMine = String(b.assigned_to) === myId ? 0 : 1;
       if (aMine !== bMine) return aMine - bMine;
-      return (b.due_date || '').localeCompare(a.due_date || '');
-    });
-    allTasksData = allTasks;
-  }
+    }
+    return (b.due_date || '').localeCompare(a.due_date || '');
+  });
+  allTasksData = allTasks;
 
   renderTasksTable();
 }
@@ -436,10 +463,21 @@ function _buildTaskRowHtml(t, ctx) {
   const isChecklist = tasksType === 'checklist';
   // Client Tasks are delegation rows under the hood — edit/status calls must
   // target the 'delegation' table, not the synthetic 'clienttasks' tab name.
-  const editType = (isDelegateByMe || tasksType === 'clienttasks') ? 'delegation' : tasksType;
+  // "Delegate by Me" now carries both tables, so a row's buttons must follow
+  // the ROW's type, not the tab's -- deleting a checklist as a delegation
+  // would look for it in the wrong table and silently find nothing.
+  const editType = isDelegateByMe ? (t.type || 'delegation')
+                 : tasksType === 'clienttasks' ? 'delegation' : tasksType;
   if (isClickable) window._taskDetailMap[t.id] = t;
 
-  const isMyDelegation = (tasksType === 'delegation' || isDelegateByMe || tasksType === 'clienttasks') && String(t.assigned_by) === String(ME.id);
+  // A checklist you set for someone else is yours to manage, the same as a
+  // delegation you gave. This test named only the delegation tabs, so on the
+  // Checklist tab the assigner saw neither Edit nor Delete -- while the server
+  // allows both: canModifyTask asks "are you admin, HOD, admin_tasks, or the
+  // assigner", and never which tab you are looking at. So the person who set a
+  // recurring checklist had to ask an admin to delete their own series. The
+  // doer still sees nothing, which is what the server says too.
+  const isMyDelegation = (tasksType === 'delegation' || tasksType === 'checklist' || isDelegateByMe || tasksType === 'clienttasks') && String(t.assigned_by) === String(ME.id);
   const canEditThis   = (isAdmin || isDelegateByMe || isMyDelegation) && canDo('edit_task');
   const canDeleteThis = (isAdmin || isDelegateByMe || isMyDelegation) && canDo('delete_task');
   const canReopenThis = canDo('reopen_task');
@@ -450,6 +488,7 @@ function _buildTaskRowHtml(t, ctx) {
     <button class="action-btn" style="background:#eff6ff;color:#1d4ed8;padding:4px 7px;margin-left:3px" onclick="openComments(${t.id},'${editType}')" title="Comments">💬</button>
     ${!isDelegateByMe && !isCompleted && !isWaiting ? `<button class="action-btn done" style="margin-left:3px" onclick="updateStatus(${t.id},'completed','alltasks','${editType}')">Done</button>` : ''}
     ${!isDelegateByMe && !isChecklist && !isCompleted && !isWaiting ? `<button class="action-btn revise" style="margin-left:3px" onclick="openReviseModal(${t.id},'${editType}')">Revise</button>` : ''}
+    ${!isDelegateByMe && !isChecklist && !isCompleted && !isWaiting && t.status !== 'hold' ? `<button class="action-btn" style="margin-left:3px;background:#f1f5f9;color:#475569" onclick="holdTask(${t.id},'${editType}')" title="The client has stopped this work">⏸ Hold</button>` : ''}
     ${isCompleted && canReopenThis ? `<button class="action-btn reopen" style="margin-left:3px" onclick="reopenTask(${t.id},'alltasks','${editType}')" title="Reopen — mark as not done">↩ Reopen</button>` : ''}
     ${isWaiting ? `<span style="font-size:11px;color:#f59e0b;font-weight:600;margin-left:4px">⏳ Waiting</span>` : ''}
   ` : `
@@ -457,6 +496,7 @@ function _buildTaskRowHtml(t, ctx) {
     ${!isDelegateByMe && !isCompleted && !isWaiting ? `
       <button class="action-btn done" style="margin-left:3px" onclick="updateStatus(${t.id},'completed','alltasks','${editType}')">Done</button>
       ${!isChecklist ? `<button class="action-btn revise" style="margin-left:3px" onclick="openReviseModal(${t.id},'${editType}')">Revise</button>` : ''}
+      ${!isChecklist && t.status !== 'hold' ? `<button class="action-btn" style="margin-left:3px;background:#f1f5f9;color:#475569" onclick="holdTask(${t.id},'${editType}')" title="The client has stopped this work">⏸ Hold</button>` : ''}
     ` : ''}
     ${isCompleted && canReopenThis ? `<button class="action-btn reopen" style="margin-left:3px" onclick="reopenTask(${t.id},'alltasks','${editType}')" title="Reopen — mark as not done">↩ Reopen</button>` : ''}
     ${isWaiting ? `<span style="font-size:11px;color:#f59e0b;font-weight:600;margin-left:4px">⏳ Waiting Approval</span>` : ''}
@@ -536,16 +576,37 @@ function renderTasksTable() {
   const container = document.getElementById('tasksContent');
 
   const _todayStr = new Date().toISOString().split('T')[0];
+  // "Upcoming" = open work due later this month. Pulled out so both tabs test
+  // the exact same condition -- Pending below EXCLUDES it, Upcoming IS it.
+  // It used to only be added to Upcoming's own condition, which cannot make
+  // the two tabs disjoint: Pending had no date test at all, so anything
+  // Upcoming claimed (due later this month) matched Pending too and showed
+  // in both (reported 2026-12-11, a checklist row due 30/31-12-2026).
+  const isUpcoming = t => (t.status === 'pending' || t.status === 'revised')
+    && t.due_date && t.due_date > _todayStr && t.due_date.slice(0,7) === _todayStr.slice(0,7);
+  // "Upcoming" (the later-months one, 2026-12-12): a recurring checklist row
+  // due next month or beyond had nowhere to go but Pending, since Upcoming
+  // above is capped to this calendar month on purpose. Same idea, one month
+  // boundary pushed out -- anything whose due month is strictly AFTER this
+  // one, no matter how far out. String comparison on 'YYYY-MM' sorts the same
+  // as calendar order, so this needs no date arithmetic.
+  const isUpcomingLater = t => (t.status === 'pending' || t.status === 'revised')
+    && t.due_date && t.due_date.slice(0,7) > _todayStr.slice(0,7);
   let tasks = allTasksData.filter(t => {
     // "Pending" tab includes revised rows — revise/pending are treated as one bucket of open work.
     const matchStatus = taskStatusFilter === 'all'
-      || (taskStatusFilter === 'pending' && (t.status === 'pending' || t.status === 'revised'))
-      // "Upcoming" = open work still ahead of us this month. The future-date check is what
-      // keeps it disjoint from "Pending"; without it every open row shows up in both tabs.
-      || (taskStatusFilter === 'upcoming' && (t.status === 'pending' || t.status === 'revised') && t.due_date && t.due_date > _todayStr && t.due_date.slice(0,7) === _todayStr.slice(0,7))
+      || (taskStatusFilter === 'pending' && (t.status === 'pending' || t.status === 'revised') && !isUpcoming(t) && !isUpcomingLater(t))
+      || (taskStatusFilter === 'upcoming' && isUpcoming(t))
+      || (taskStatusFilter === 'upcomingLater' && isUpcomingLater(t))
       // Finished late with no delay reason yet (delegation, since DELAY_REASON_FROM).
       || (taskStatusFilter === 'reasonmissing' && taskNeedsDelayReason(t))
-      || t.status === taskStatusFilter;
+      // Catch-all for any other tab whose name is itself a status ('completed',
+      // 'hold', ...). 'pending'/'upcoming'/'upcomingLater' are excluded here --
+      // they have their own clauses above, and 'pending' is ALSO a real
+      // t.status value, so this catch-all would otherwise re-admit an
+      // excluded pending row into the Pending tab regardless of the checks
+      // above, which is exactly how the first fix's duplicate survived.
+      || (taskStatusFilter !== 'pending' && taskStatusFilter !== 'upcoming' && taskStatusFilter !== 'upcomingLater' && t.status === taskStatusFilter);
     const matchSearch = !search ||
       (t.description||'').toLowerCase().includes(search) ||
       (t.client_name||'').toLowerCase().includes(search) ||
@@ -1246,6 +1307,36 @@ async function taskReviseSend(taskId, taskType, newDate, reason, close) {
   loadDashboard(true);
   loadAllTasks();
   loadApprovalBadge();
+}
+
+// Put a task on hold — the client has called the work off, so it can neither
+// be marked done (it was never done) nor deleted (the record has to stay).
+// The reason is required because the doer's head of department decides the
+// request on it alone; there is no date or other detail to judge it by.
+//
+// The server answers one of two ways: `applied` when the asker IS the approver,
+// `needsApproval` otherwise. Anything else is its refusal, shown as it came —
+// "already on hold", "a completed task cannot be put on hold", or no approver
+// being findable — because each one tells the user something different.
+async function holdTask(taskId, taskType) {
+  const reason = await appPromptText(
+    'Why is this work being stopped? This goes to the head of department who approves it.',
+    { title: 'Put this task on hold?', placeholder: 'e.g. Client has stopped this work',
+      okLabel: 'Request hold' });
+  if (reason === null) return;              // Cancel
+  const text = String(reason).trim();
+  if (!text) { showToast('Please enter a reason for putting this task on hold', 'error'); return; }
+  try {
+    const r = await api(`/api/tasks/${taskId}/status`, 'PUT',
+      { status: 'hold', type: taskType || 'delegation', reason: text });
+    if (r.error) { appAlert(r.error, 'Could not put this on hold'); return; }
+    showToast(r.applied ? '⏸ Task put on hold' : '⏸ Hold request sent for approval');
+    loadDashboard(true);
+    loadAllTasks();
+    loadApprovalBadge();
+  } catch (e) {
+    appAlert('Could not put this on hold: ' + e.message, 'Error');
+  }
 }
 
 // The task pop-ups are moving to React (frontend/src/pages/TaskPopups.jsx, in

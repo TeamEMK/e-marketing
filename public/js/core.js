@@ -65,7 +65,7 @@ function renderDbmTable() {
       <td style="white-space:nowrap;font-size:12px;color:#64748b">${fmtDate(t.delegated_on||'')||'—'}</td>
       <td style="white-space:nowrap;font-size:12px">${fmtDate(t.due_date||'')||'—'}${isOverdue?' <span style="color:#dc2626;font-weight:600;font-size:10px">⏰ Overdue</span>':''}</td>
       <td style="font-size:12px;color:#64748b">${esc(t.remarks||'—')}</td>
-      <td><span class="status-badge ${['pending','completed','revised'].includes(t.status)?t.status:'pending'}">${t.status==='revised'?'Revision':t.status.charAt(0).toUpperCase()+t.status.slice(1)}</span></td>
+      <td><span class="status-badge ${['pending','completed','revised','hold'].includes(t.status)?t.status:'pending'}">${t.status==='revised'?'Revision':t.status.charAt(0).toUpperCase()+t.status.slice(1)}</span></td>
       <td style="white-space:nowrap">
         ${canEdit  ? `<button class="action-btn edit" style="padding:4px 7px" onclick="openEditTask(${t.id},'delegation')" title="Edit">✏️</button>` : ''}
         ${canDelete? `<button class="action-btn delete" style="padding:4px 7px;margin-left:3px" onclick="deleteTask(${t.id},'delegation')" title="Delete">🗑</button>` : ''}
@@ -192,26 +192,14 @@ function renderManpurTasksBtn() {
        onclick="window.open('${MANPUR_TASKS_URL}','_blank','noopener')">⛽ Manpur Tasks</button>`);
 }
 
-// Business Automation Credentials — opens the EMK Credentials page in the
-// same window (emk-creds.js). /api/me sets ME.canSeeEmkCredentials only for
-// the user ids in BA_CREDENTIALS_VIEWER_IDS (server.js); everyone else gets
-// no button. Same repaint rule as the Manpur button, since loadDashboard()
-// rewrites #dashBtns.
-function renderBaCredentialsBtn() {
-  const wrap = document.getElementById('dashBtns');
-  if (!wrap || !(ME && ME.canSeeEmkCredentials)) return;
-  if (typeof _dashBtnsReact === 'function' && _dashBtnsReact({ ba: true })) return;
-  if (document.getElementById('baCredentialsBtn')) return;
-  const b = document.createElement('button');
-  b.id = 'baCredentialsBtn';
-  b.type = 'button';
-  b.className = 'btn';
-  b.title = 'Client credentials, from the EMK Client Credentials sheet';
-  b.style.cssText = 'background:#0f766e;color:#fff';
-  b.textContent = '🔐 Business Automation Credentials';
-  b.onclick = () => navigate('emkcreds');
-  wrap.insertAdjacentElement('afterbegin', b);
-}
+// "BA Credentials" (Business Automation) is no longer a dashboard button. It
+// became the sidebar entry #nav-ba-creds on 2026-12-07, so it can be reached
+// from any page instead of only the dashboard. The access test did not change:
+// /api/me sets ME.canSeeEmkCredentials from BA_CREDENTIALS_VIEWER_IDS
+// (server.js), and that one flag still decides, a few lines below in the nav
+// visibility block. renderBaCredentialsBtn() and its two callers are gone with
+// the button; there is no repaint problem to solve any more, because
+// loadDashboard() rewriting #dashBtns can no longer wipe it.
 
 let dashType = 'all';
 let tasksType = 'delegation';
@@ -445,6 +433,16 @@ async function init() {
     // wrong one. Every endpoint behind this page is requireAdmin anyway.
     const drNav = document.getElementById('nav-dailyreports');
     if (drNav) drNav.style.display = (ME.role === 'admin' && canSee('dailyreports')) ? 'flex' : 'none';
+    // BA Credentials nav — ME.canSeeEmkCredentials is set by /api/me from
+    // BA_CREDENTIALS_VIEWER_IDS and cannot be granted through Access Control,
+    // so this one flag is the whole rule, exactly as for the old button.
+    const baNav = document.getElementById('nav-ba-creds');
+    if (baNav) baNav.style.display = (ME && ME.canSeeEmkCredentials) ? 'flex' : 'none';
+    // Holidays nav — opens the holiday modal rather than a page, so there is no
+    // canSee() entry for it. Admin only, matching the top-bar button it replaced
+    // (dashboard.js passed holidays: ME.role === 'admin').
+    const holNav = document.getElementById('nav-holidays');
+    if (holNav) holNav.style.display = ME.role === 'admin' ? 'flex' : 'none';
     // Compose Email nav — admin only, not grantable (routes are requireAdmin).
     const ceNav = document.getElementById('nav-composemail');
     if (ceNav) ceNav.style.display = ME.role === 'admin' ? 'flex' : 'none';
@@ -452,6 +450,18 @@ async function init() {
     // it is revocable per user from Access Control.
     const prNav = document.getElementById('nav-paymentreq');
     if (prNav) prNav.style.display = canSee('paymentreq') ? 'flex' : 'none';
+    // Salary Calculator nav — ME.canSeeSalary is set by /api/me from
+    // SALARY_VIEWER_IDS and cannot be granted through Access Control, so this
+    // one flag is the whole rule. An admin "viewing as" one of those people
+    // does not get it; the server clears the flag for them.
+    const salNav = document.getElementById('nav-salary');
+    if (salNav) salNav.style.display = (ME && ME.canSeeSalary) ? 'flex' : 'none';
+    // Payroll Register — the accountant's month-wide sheet, same single flag.
+    const prNav2 = document.getElementById('nav-payroll');
+    if (prNav2) prNav2.style.display = (ME && ME.canSeeSalary) ? 'flex' : 'none';
+    // Attendance Register — everyone's day-by-day month view, same single flag.
+    const arNav = document.getElementById('nav-attendance-register');
+    if (arNav) arNav.style.display = (ME && ME.canSeeSalary) ? 'flex' : 'none';
     refreshNavGroupVisibility();
 
     // Mirror the sidebar into the mobile bottom tab bar, and keep it in sync
@@ -479,7 +489,6 @@ async function init() {
     // Manpur Tasks button — painted here so it is on screen before the
     // dashboard stats finish loading, and still there if that call fails.
     renderManpurTasksBtn();
-    renderBaCredentialsBtn();
 
     // Action buttons driven by canDo()
     if (canDo('delete_task')) {
@@ -687,5 +696,5 @@ function setMinDates() {
 // ══════════════════════════════════════════════════════
 // NAVIGATION
 // ══════════════════════════════════════════════════════
-const pageTitles = {dashboard:'Dashboard',alltasks:'All Tasks',approvals:'Approvals',users:'Users',profile:'Profile',mis:'MIS Report',race:'🏁 Race Tracker',fms:'FMS Admin','fms-tasks':'FMS Tasks',daily:'Daily Task Form',clients:'Client Master',compliance:'Compliance Tracker',dailyreports:'Daily Reports',leaves:'Leave Tracker',attendance:'🕒 Attendance',meetings:'📅 Scheduler','client-portal':'🏢 My Portal',inventory:'📦 Inventory',hrm:'👥 HR Portal',dms:'📁 DMS',feedback:'⚠️ Client Escalations',paymentreq:'💳 Payment Request',creditcards:'💳 Credit Card Statement',logs:'🗑 Logs',composemail:'✉️ Compose Email',emkcreds:'🔐 EMK Credentials',leads:'📇 Leads Enquiry',enquiry:'📝 Enquiry Capture'};
+const pageTitles = {dashboard:'Dashboard',alltasks:'All Tasks',approvals:'Approvals',users:'Users',profile:'Profile',mis:'MIS Report',race:'🏁 Race Tracker',fms:'FMS Admin','fms-tasks':'FMS Tasks',daily:'Daily Task Form',clients:'Client Master',compliance:'Compliance Tracker',dailyreports:'Daily Reports',leaves:'Leave Tracker',attendance:'🕒 Attendance',meetings:'📅 Scheduler','client-portal':'🏢 My Portal',inventory:'📦 Inventory',hrm:'👥 HR Portal',dms:'📁 DMS',feedback:'⚠️ Client Escalations',paymentreq:'💳 Payment Request',creditcards:'💳 Credit Card Statement',logs:'🗑 Logs',composemail:'✉️ Compose Email',emkcreds:'🔐 EMK Credentials',leads:'📇 Leads Enquiry',enquiry:'📝 Enquiry Capture',salary:'💰 Salary Calculator',payroll:'🧾 Payroll Register','attendance-register':'📋 Attendance Register'};
 

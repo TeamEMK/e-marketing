@@ -16,8 +16,22 @@ const DATE_STYLE = "padding:6px 10px;border:1.5px solid #e2e8f0;border-radius:8p
 
 const canFilterTeam = u => !!u && (u.role === 'admin' || u.role === 'hod' || u.role === 'pc' || u.canViewAllLeaves || canDo('admin_leaves'));
 
-function Item({ r, user }) {
+// Every month a row has days in, newest first. An entry applied across a month
+// boundary belongs to both, so it is listed under each of them.
+function monthsOf(r) {
+  const ds = Array.isArray(r.dates) && r.dates.length ? r.dates : [{ date: r.from_date }];
+  const yms = [...new Set(ds.map(d => String(d && d.date || '').slice(0, 7)).filter(Boolean))];
+  return yms.length ? yms : [String(r.from_date || '').slice(0, 7)];
+}
+
+// `ym` is the month group this copy sits in: the dates shown are narrowed to it,
+// so the day counts under November and December add up to the whole entry
+// instead of repeating it twice. Everything the buttons decide still reads the
+// entry's full set of dates.
+function Item({ r, user, ym }) {
   const dates = Array.isArray(r.dates) && r.dates.length ? r.dates : [{ date: r.from_date }];
+  const inMonth = ym ? dates.filter(d => String(d && d.date || '').slice(0, 7) === ym) : [];
+  const shownDates = inMonth.length ? inMonth : dates;
   // An admin's own approved leave is not deleted outright: its days come back through Remove days, for approval.
   const canDelete = (r.user_id === user.id && r.status === 'pending') || (canDo('admin_leaves') && !(r.user_id === user.id && r.status === 'approved'));
   const canRemoveDays = (dates.length > 1 || (r.user_id === user.id && r.status === 'approved' && canDo('admin_leaves'))) && r.status !== 'rejected' && !r.pending_removal && (r.user_id === user.id || canDo('admin_leaves'));
@@ -47,10 +61,10 @@ function Item({ r, user }) {
       </div>
       <div className="lv-item-actions">
         <div className="lv-item-date">
-          {dates.map((d, i) => (
+          {shownDates.map((d, i) => (
             <span key={i}>{i ? ' · ' : ''}{fmtDate(d.date)}{r.leave_type === 'extra_working' && d.hours ? <span className="lv-hours-pill">{d.hours}h</span> : null}</span>
           ))}
-          {dates.length > 1 ? <span ref={css('color:#94a3b8;font-weight:500')}> · {dates.length} days</span> : null}
+          {shownDates.length > 1 ? <span ref={css('color:#94a3b8;font-weight:500')}> · {shownDates.length} days</span> : null}
         </div>
         {pendingRemoval ? <div ref={css('font-size:11px;color:#d97706;font-weight:600;margin-top:4px')}>✂ Removal of {pendingRemoval.map(fmtDate).join(', ')} awaiting approval</div> : null}
         {canDelete || canRemoveDays || canMove ? (
@@ -132,17 +146,30 @@ export default function LeaveTracker() {
 
   // Name → Month → entries, both levels closed until clicked.
   const groups = useMemo(() => {
+    // The months the team filter allows, when it is on.
+    const loYm = teamFilters && dateFrom ? dateFrom.slice(0, 7) : '';
+    const hiYm = teamFilters && dateTo ? dateTo.slice(0, 7) : '';
     const g = new Map();
     for (const r of shown) {
       const key = r.user_id + '|' + r.user_name;
       if (!g.has(key)) g.set(key, { key, name: r.user_name, dept: r.user_department, months: new Map() });
-      const ym = String(r.from_date || (Array.isArray(r.dates) && r.dates[0] && r.dates[0].date) || '').slice(0, 7);
       const months = g.get(key).months;
-      if (!months.has(ym)) months.set(ym, []);
-      months.get(ym).push(r);
+      for (const ym of monthsOf(r)) {
+        // A row is kept when it OVERLAPS the filter range, so an entry running
+        // 30 Nov - 3 Dec survives a November filter. Its December half must not
+        // open a December group, though: the filter says November.
+        if (loYm && ym < loYm) continue;
+        if (hiYm && ym > hiYm) continue;
+        if (!months.has(ym)) months.set(ym, []);
+        months.get(ym).push(r);
+      }
     }
-    return [...g.values()];
-  }, [shown]);
+    // A row can clear the row-level filter on its from/to dates and still have
+    // every one of its months cut above (days all in December, from_date in
+    // November). That leaves a person with nothing to show, so drop them rather
+    // than draw an empty name header.
+    return [...g.values()].filter(x => x.months.size);
+  }, [shown, teamFilters, dateFrom, dateTo]);
 
   const toggle = (set, setter, k) => { const n = new Set(set); n.has(k) ? n.delete(k) : n.add(k); setter(n); };
   const clearFilters = () => { setUserVal('all'); setDateFrom(''); setDateTo(''); };
@@ -155,7 +182,9 @@ export default function LeaveTracker() {
   else if (!shown.length) body = <div className="empty">No leaves match the filters.</div>;
   else body = groups.map(g => {
     const nameOpen = openNames.has(g.key);
-    const total = [...g.months.values()].reduce((s, a) => s + a.length, 0);
+    // Distinct entries: one that spans two months sits in both lists but is
+    // still a single application, so the name header must not count it twice.
+    const total = new Set([...g.months.values()].flat().map(r => r.id)).size;
     return (
       <div className="lv-user-group" key={g.key}>
         <div className="lv-user-head" onClick={() => toggle(openNames, setOpenNames, g.key)} ref={css('cursor:pointer;user-select:none')}>
@@ -175,7 +204,7 @@ export default function LeaveTracker() {
                   {monthLabel(ym)}
                   <span ref={css('margin-left:auto;color:#94a3b8;font-weight:500;font-size:11px')}>{items.length} {items.length === 1 ? 'entry' : 'entries'}</span>
                 </div>
-                <div ref={css(`display:${mOpen ? 'block' : 'none'}`)}>{items.map(r => <Item key={r.id} r={r} user={user} />)}</div>
+                <div ref={css(`display:${mOpen ? 'block' : 'none'}`)}>{items.map(r => <Item key={r.id} r={r} user={user} ym={ym} />)}</div>
               </div>
             );
           })}

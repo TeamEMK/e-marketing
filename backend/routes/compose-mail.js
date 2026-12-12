@@ -121,6 +121,66 @@ module.exports = function registerComposeMailRoutes(app, deps) {
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
 
+  // POST /api/compose-mail/send-each — one separate email per person.
+  //
+  // The ordinary send puts every address in To, so one message reaches
+  // everybody and they all see each other. That is wrong for anything personal:
+  // telling someone their hours are short is between them and the office, and
+  // the figures differ per person anyway.
+  //
+  // Each row here is already merged by the page, so what the admin saw in the
+  // preview is the exact text that is sent — merging again on this side could
+  // drift from it.
+  //
+  // ⚠️ BATCHES. Vercel stops a function at 60 seconds (vercel.json
+  // maxDuration) and a mail takes the best part of a second, so sending forty
+  // in one request would be cut off halfway with no way to tell who got one.
+  // The page sends a few at a time and this answers for each row, so a failure
+  // is attributed to a person rather than lost in a half-finished batch.
+  const MAX_PER_BATCH = 10;
+
+  app.post('/api/compose-mail/send-each', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const subject = String(req.body.subject || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 300);
+      if (!subject) return res.status(400).json({ error: 'Add a subject.' });
+      const rows = Array.isArray(req.body.rows) ? req.body.rows : [];
+      if (!rows.length) return res.status(400).json({ error: 'No one to send to.' });
+      if (rows.length > MAX_PER_BATCH) return res.status(400).json({ error: `At most ${MAX_PER_BATCH} at a time.` });
+
+      // Checked before anything is sent: a bad address halfway through would
+      // otherwise leave the batch half delivered.
+      for (const r of rows) {
+        const to = String((r && r.to) || '').trim();
+        if (!EMAIL_RE.test(to)) return res.status(400).json({ error: `Not a valid email address: ${to || '(blank)'}` });
+        const html = cleanHtml(r && r.html);
+        if (html.replace(/<[^>]*>|&nbsp;|\s/g, '').length === 0) return res.status(400).json({ error: `The message for ${to} is empty.` });
+      }
+
+      const [[me]] = await db.query('SELECT name, email, notification_email FROM users WHERE id=?', [req.session.userId]);
+      const name = (me && me.name) || 'E-Marketing';
+      const replyTo = me && (me.notification_email || me.email);
+      await ensureMailLog();
+
+      const results = [];
+      for (const r of rows) {
+        const to = String(r.to).trim();
+        const html = cleanHtml(r.html);
+        const ok = await sendMail(to, subject,
+          `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111;line-height:1.6">${html}</div>`,
+          { replyTo: replyTo || undefined });
+        // One log row per person, so the list shows exactly who was written to
+        // and who could not be reached — the same as any other send.
+        await db.query(
+          'INSERT INTO mail_log (sent_by, sent_by_name, to_list, cc_list, subject, attachment_count, status, body_html, attachments) VALUES (?,?,?,?,?,?,?,?,?)',
+          [req.session.userId, name, JSON.stringify([to]), JSON.stringify([]), subject, 0, ok ? 'sent' : 'failed', html, JSON.stringify([])]);
+        results.push({ to, sent: !!ok });
+      }
+      // 200 even when some failed: the caller needs the per-row answer, and a
+      // non-2xx would throw away the rows that did go out.
+      res.json({ success: true, results, sent: results.filter(r => r.sent).length, failed: results.filter(r => !r.sent).length });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
   // The name the mail goes out under, for the line under the editor.
   app.get('/api/compose-mail/sender', requireAuth, requireAdmin, (req, res) => {
     res.json({ name: mailFromName });

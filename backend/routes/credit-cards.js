@@ -12,6 +12,7 @@ module.exports = function registerCreditCardRoutes(app, deps) {
     db,
     requireAuth,
     archiveDeleted,
+    restoreDeletedRecord,
     canViewCreditCards,
     canEditCreditCards,
     canAdminCreditCards,
@@ -222,6 +223,7 @@ Rules for ALL banks:
 - "transactions" must always be present ([] if none found)
 - All dates in DD/MM/YYYY format
 - "Previous Balance" is the balance carried in from the last statement, from the account summary — labelled e.g. "Last Bill Amount" (RBL), "Previous Statement Dues" / "Opening Balance" (HDFC), "Previous Balance" (Axis, ICICI, SBI, SCB), "Opening Balance" (AMEX). Numeric only; prefix "-" if it is a credit balance; "" if not printed
+- "Credit Card No." must be the MASKED CARD number as printed — e.g. "462269XXXXXX0068", "539494******7928", "XXXX XXXX XXXX XX54". Never return an account number for it. Standard Chartered in particular labels only "Credit Card Account Number" (a plain 16-digit account number, e.g. 1030000000994628); its card number is the masked one printed beside the product name (e.g. "DigiSmart  462269XXXXXX0068") or in the Rewards Points Summary table's "Card Number" column — return that. If the statement shows only an unmasked account number and no masked card number anywhere, return ""
 
 ════ HDFC BANK field names in the PDF: ════
   Credit Card No.  ← "Credit Card Number" or "Card Number"
@@ -599,10 +601,30 @@ function parseSbiCC(j, txns) {
   return { bankName:'SBI', cardNumber, statementDate:stmtDate, paymentDueDate:dueDate, payableAmount:payable, minAmountDue:minDue, statementPeriod:period, transactions };
 }
 
+// The card number a statement prints is masked — 462269XXXXXX0068,
+// 539494******7928, XXXX XXXX XXXX XX54. An all-digit value is something else.
+//
+// SCB is why this exists. Its statement labels exactly one number, "Credit Card
+// Account Number: 1030000000994628", and that is the ACCOUNT; the card number
+// sits unlabelled beside the product name (DigiSmart 462269XXXXXX0068) and in
+// the Rewards Points Summary. Whichever the extraction happened to return won,
+// so the same card arrived as an account number some months and a card number
+// others, and each spelling became a card of its own. matchExistingCard could
+// not join them either: the digits really are different.
+//
+// Preferring a masked candidate is the rule that separates the two. Falling
+// back to the first non-empty value keeps every bank behaving as it did when
+// nothing masked is on offer.
+function pickCardNumber(...candidates) {
+  const list = candidates.map(c => String(c || '').trim()).filter(Boolean);
+  return list.find(c => /[Xx*]/.test(c)) || list[0] || 'Unknown Card';
+}
+
 function parseScbCC(j, txns) {
   const f          = j.fields || j;
-  // SCB PDF: Card No. shown as card type (DigiSmart etc.) — card number may be separate
-  const cardNumber = f['Credit Card No.'] || f['Card Number'] || f['Card No.'] || f['DigiSmart'] || 'Unknown Card';
+  // SCB PDF: "Credit Card No." is usually the ACCOUNT number here — see
+  // pickCardNumber. DigiSmart is the product banner that carries the real one.
+  const cardNumber = pickCardNumber(f['DigiSmart'], f['Credit Card No.'], f['Card Number'], f['Card No.']);
   // SCB PDF: "Statement Date"
   const stmtDate   = parseCCDateDMY(f['Statement Date']) || parseCCDateLong(f['Statement Date']);
   // SCB PDF: "Payment Due Date"
@@ -825,9 +847,23 @@ app.get('/api/credit-cards/data', requireAuth, async (req, res) => {
   try {
     if (!(await canViewCreditCards(req.session))) return res.status(403).json({ error:'Access denied' });
     const [cards] = await db.query('SELECT * FROM cc_cards ORDER BY bank_name,card_number');
-    const [stmts] = await db.query('SELECT * FROM cc_statements ORDER BY statement_date DESC');
+    // ⚠️ The dates are formatted in SQL, not with toISOString().
+    //
+    // mysql2 hands a DATE back as a JS Date at LOCAL midnight (this pool sets
+    // no timezone), so toISOString() moves it to UTC -- 18:30 the previous day
+    // in IST -- and taking the first ten characters then yields the day BEFORE.
+    // Every statement date, due date and transaction date on this page was a
+    // day early; a statement stored as 2026-11-11 due 2026-12-02 was served as
+    // 2026-11-10 due 2026-12-01. Found 2026-12-01 when the Recently deleted
+    // pop-up, which reads its dates from the archive, disagreed with the page.
+    const [stmts] = await db.query(
+      `SELECT *, DATE_FORMAT(statement_date,'%Y-%m-%d') AS statement_date_s,
+                 DATE_FORMAT(payment_due_date,'%Y-%m-%d') AS payment_due_date_s
+         FROM cc_statements ORDER BY statement_date DESC`);
     // id breaks ties so same-day rows keep the statement's printed order
-    const [txns]  = await db.query('SELECT * FROM cc_transactions ORDER BY txn_date, id');
+    const [txns]  = await db.query(
+      `SELECT *, DATE_FORMAT(txn_date,'%Y-%m-%d') AS txn_date_s
+         FROM cc_transactions ORDER BY txn_date, id`);
     const result = {};
     for (const card of cards) {
       if (!result[card.bank_name]) result[card.bank_name] = {};
@@ -835,8 +871,8 @@ app.get('/api/credit-cards/data', requireAuth, async (req, res) => {
       if (!cardStmts.length) continue; // skip cards with no statements
       result[card.bank_name][card.card_number] = cardStmts.map(s => ({
         id: s.id,
-        statement_date:   s.statement_date   ? s.statement_date.toISOString().substring(0,10)   : '',
-        payment_due_date: s.payment_due_date ? s.payment_due_date.toISOString().substring(0,10) : '',
+        statement_date:   s.statement_date_s   || '',
+        payment_due_date: s.payment_due_date_s || '',
         payable_amount:   parseFloat(s.payable_amount)||0,
         min_amount_due:   parseFloat(s.min_amount_due)||0,
         prev_balance:     s.prev_balance == null ? null : parseFloat(s.prev_balance),
@@ -846,7 +882,7 @@ app.get('/api/credit-cards/data', requireAuth, async (req, res) => {
         // inserts by count, so re-uploads never double them)
         transactions: txns.filter(t => t.statement_id === s.id).map(t => ({
             id:          t.id,
-            date:        t.txn_date ? t.txn_date.toISOString().substring(0,10) : '',
+            date:        t.txn_date_s || '',
             description: t.description||'',
             amount:      parseFloat(t.amount)||0,
             txn_type:    t.txn_type||'debit',
@@ -929,6 +965,262 @@ app.delete('/api/credit-cards/statement/:id', requireAuth, async (req, res) => {
     }
     res.json({ success:true });
   } catch(err) { res.status(500).json({ error:err.message }); }
+});
+
+// ── Undo a deleted statement ──────────────────────────────────────────────
+//
+// Deleting a statement takes its transactions with it, and the card too when it
+// was the card's last one. All three are archived in deleted_records, so
+// nothing is actually lost — but putting them back meant finding three separate
+// entries on the Logs page and restoring them in the right order, because
+// cc_statements needs its card and cc_transactions need their statement. In
+// practice that meant a mis-click could not be undone.
+//
+// These two routes list what was deleted and put one back whole: card first if
+// it is gone, then the statement, then every transaction — which is what keeps
+// Ownership, Department and the attached bill on each row, since those are
+// columns of cc_transactions and were archived with it.
+
+// A DATE column is archived as the UTC ISO text of a local-midnight Date, so
+// slicing the first ten characters hands back the day BEFORE in any timezone
+// ahead of UTC: 2026-11-25 comes out as "2026-11-24T18:30:00.000Z". Read it
+// back the way it was written.
+function archivedDate(v) {
+  const s = String(v || '');
+  if (!/T\d{2}:\d{2}/.test(s)) return s.slice(0, 10);
+  const d = new Date(s);
+  if (isNaN(d)) return s.slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// Everything archived for one deleted statement, newest first.
+async function deletedStatements(limit = 50) {
+  const [rows] = await db.query(
+    `SELECT id, record_id, record_data, summary, deleted_by_name, delete_reason,
+            DATE_FORMAT(deleted_at, '%d %b %Y, %h:%i %p') AS deleted_at_fmt, deleted_at
+       FROM deleted_records
+      WHERE source_table='cc_statements' AND restored_at IS NULL
+      ORDER BY deleted_at DESC, id DESC LIMIT ?`, [limit]);
+  const out = [];
+  for (const r of rows) {
+    let d = {}; try { d = JSON.parse(r.record_data) || {}; } catch (e) {}
+    const cardId = d.card_id ?? null;
+    let bank = '', card = '', cardMissing = false;
+    if (cardId != null) {
+      const [[live]] = await db.query('SELECT bank_name, card_number FROM cc_cards WHERE id=?', [cardId]);
+      if (live) { bank = live.bank_name; card = live.card_number; }
+      else {
+        // Gone as well, so the undo has to put it back first. The name below
+        // still comes from the archive, which is why this cannot be inferred
+        // from an empty bank — that was the first version's bug.
+        cardMissing = true;
+        // The card went with it; its number is in the archive.
+        const [[gone]] = await db.query(
+          `SELECT record_data FROM deleted_records
+            WHERE source_table='cc_cards' AND record_id=? ORDER BY id DESC LIMIT 1`, [cardId]);
+        if (gone) { let c = {}; try { c = JSON.parse(gone.record_data) || {}; } catch (e) {}
+          bank = c.bank_name || ''; card = c.card_number || ''; }
+      }
+    }
+    const [[{ cnt }]] = await db.query(
+      `SELECT COUNT(*) AS cnt FROM deleted_records
+        WHERE source_table='cc_transactions' AND restored_at IS NULL
+          AND (delete_reason=? OR record_data LIKE ?)`,
+      [`Cascade-deleted with cc_statements #${r.record_id}`, `%"statement_id":${r.record_id}%`]);
+    out.push({
+      archiveId: r.id, statementId: r.record_id, bank, card,
+      statementDate: archivedDate(d.statement_date),
+      period: d.statement_period || '', payable: Number(d.payable_amount) || 0,
+      transactions: Number(cnt) || 0, cardMissing,
+      deletedBy: r.deleted_by_name || '', deletedAt: r.deleted_at_fmt || '',
+    });
+  }
+  return out;
+}
+
+app.get('/api/credit-cards/deleted', requireAuth, async (req, res) => {
+  try {
+    if (!(await canAdminCreditCards(req.session))) return res.status(403).json({ error: 'Access denied' });
+    res.json({ rows: await deletedStatements() });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/credit-cards/deleted/:archiveId/restore', requireAuth, async (req, res) => {
+  try {
+    if (!(await canAdminCreditCards(req.session))) return res.status(403).json({ error: 'Access denied' });
+    const [[rec]] = await db.query(
+      `SELECT * FROM deleted_records WHERE id=? AND source_table='cc_statements'`, [req.params.archiveId]);
+    if (!rec) return res.status(404).json({ error: 'That deleted statement is no longer in the archive.' });
+    if (rec.restored_at) return res.status(409).json({ error: 'This statement has already been put back.' });
+
+    let d = {}; try { d = JSON.parse(rec.record_data) || {}; } catch (e) {}
+    const cardId = d.card_id ?? null;
+    const uid = req.session.userId;
+    const stmtDate = archivedDate(d.statement_date);
+
+    // 0. That month's slot has to be free. cc_statements is
+    //    UNIQUE (card_id, statement_date), so a card that has since been given
+    //    another statement for the same month — a re-upload, usually — leaves
+    //    nowhere to put this one back. Checked BEFORE anything is written: the
+    //    card is restored below, and failing after that would leave a card
+    //    behind with no statements on it.
+    if (cardId != null && stmtDate) {
+      const [[clash]] = await db.query(
+        'SELECT id FROM cc_statements WHERE card_id=? AND statement_date=? LIMIT 1', [cardId, stmtDate]);
+      if (clash) {
+        const [[card]] = await db.query('SELECT bank_name, card_number FROM cc_cards WHERE id=?', [cardId]);
+        const name = card ? `${card.bank_name} ${card.card_number}` : 'that card';
+        return res.status(409).json({
+          error: `${name} already has a statement dated ${stmtDate} — it was uploaded again after this one was deleted. `
+               + 'Delete that statement first if you want this copy back, then undo again.',
+          clashDate: stmtDate,
+        });
+      }
+    }
+
+    // 1. The card, if it was deleted as the statement's last one. Without it the
+    //    statement's foreign key has nothing to point at.
+    let cardRestored = false;
+    if (cardId != null) {
+      const [[live]] = await db.query('SELECT id FROM cc_cards WHERE id=?', [cardId]);
+      if (!live) {
+        const [[archivedCard]] = await db.query(
+          `SELECT * FROM deleted_records
+            WHERE source_table='cc_cards' AND record_id=? AND restored_at IS NULL
+            ORDER BY id DESC LIMIT 1`, [cardId]);
+        if (!archivedCard) return res.status(409).json({
+          error: 'The card this statement belonged to is gone and is not in the archive, so it cannot be put back.' });
+        // cc_cards is UNIQUE (bank_name, card_number): if that number is on a
+        // card again — re-uploaded, or merged into another and renamed back —
+        // the archived row cannot return under it.
+        let c = {}; try { c = JSON.parse(archivedCard.record_data) || {}; } catch (e) {}
+        const [[taken]] = await db.query(
+          'SELECT id FROM cc_cards WHERE bank_name=? AND card_number=? LIMIT 1', [c.bank_name, c.card_number]);
+        if (taken) return res.status(409).json({
+          error: `${c.bank_name} ${c.card_number} is on the page again under a different card row, `
+               + 'so this statement cannot be put back on the card it was deleted from.' });
+        const cr = await restoreDeletedRecord(archivedCard, uid);
+        if (cr.error) return res.status(cr.status || 400).json({ error: `Could not put the card back: ${cr.error}` });
+        cardRestored = true;
+      }
+    }
+
+    // 2. The statement itself.
+    const sr = await restoreDeletedRecord(rec, uid);
+    if (sr.error) return res.status(sr.status || 400).json({ error: sr.error });
+
+    // 3. Its transactions — this is what brings Ownership, Department and the
+    //    bill back, since they are columns on these rows.
+    const [txnRecs] = await db.query(
+      `SELECT * FROM deleted_records
+        WHERE source_table='cc_transactions' AND restored_at IS NULL
+          AND (delete_reason=? OR record_data LIKE ?) ORDER BY id`,
+      [`Cascade-deleted with cc_statements #${rec.record_id}`, `%"statement_id":${rec.record_id}%`]);
+    let txnBack = 0; const txnFailed = [];
+    for (const t of txnRecs) {
+      const r = await restoreDeletedRecord(t, uid);
+      if (r.error) txnFailed.push(r.error); else txnBack++;
+    }
+
+    res.json({ success: true, statementId: rec.record_id, cardRestored, transactions: txnBack,
+      // Reported rather than swallowed: the statement is back either way, and a
+      // row that could not return is something the user must know about.
+      failed: txnFailed });
+  } catch (err) {
+    // The checks above cover the clashes we know of. Anything else must still
+    // not reach the screen as database text: "Duplicate entry '75-2026-10-25'
+    // for key 'uq_stmt'" was shown to a user and said nothing they could act on.
+    console.error('credit-card undo failed:', err.message);
+    const dup = err.code === 'ER_DUP_ENTRY';
+    res.status(dup ? 409 : 500).json({
+      error: dup
+        ? 'Something with the same date is already there, so this statement cannot be put back. Reload the page to see what changed.'
+        : 'Could not put the statement back. Nothing was changed — please try again.',
+    });
+  }
+});
+
+// PATCH /api/credit-cards/card — rename a card.
+//
+// The number stored is whatever the statement was parsed as, and that is not
+// always the card: SCB prints an account number where the card number belongs,
+// so cards end up labelled 1010000006084266. Merging cannot fix it — the number
+// kept is the one that was selected — and nothing else could rename it, so a
+// wrong label was permanent. The statements do not move; only the label.
+app.patch('/api/credit-cards/card', requireAuth, async (req, res) => {
+  try {
+    if (!(await canAdminCreditCards(req.session))) return res.status(403).json({ error: 'Access denied' });
+    const bankName = String(req.body.bankName || '').trim();
+    const cardNumber = String(req.body.cardNumber || '').trim();
+    const newNumber = String(req.body.newNumber || '').trim();
+    if (!bankName || !cardNumber || !newNumber) return res.status(400).json({ error: 'Bank, the current number and the new number are all required.' });
+    if (newNumber.length > 50) return res.status(400).json({ error: 'A card number can be at most 50 characters.' });
+    if (newNumber === cardNumber) return res.json({ success: true, cardNumber });
+
+    const [[card]] = await db.query('SELECT id FROM cc_cards WHERE bank_name=? AND card_number=?', [bankName, cardNumber]);
+    if (!card) return res.status(404).json({ error: 'That card is no longer there. Reload the page and try again.' });
+    // cc_cards is UNIQUE (bank_name, card_number): renaming onto a number the
+    // bank already has would fail. That is a merge, and it has its own button,
+    // so say so rather than report a database error.
+    const [[taken]] = await db.query('SELECT id FROM cc_cards WHERE bank_name=? AND card_number=?', [bankName, newNumber]);
+    if (taken) return res.status(409).json({ error: `${bankName} already has a card numbered ${newNumber}. To put them together, use ⇄ instead.` });
+
+    await db.query('UPDATE cc_cards SET card_number=? WHERE id=?', [newNumber, card.id]);
+    res.json({ success: true, cardNumber: newNumber });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /api/credit-cards/merge-cards — fold one card's statements into another.
+//
+// The same card reaches us under different numbers: the mask changes between
+// uploads (...0073 vs ...73), and a statement whose number was read wrong lands
+// on a card of its own. matchExistingCard catches the mask case on the way in,
+// but only from the day it was added, and it cannot catch a number read wrong —
+// those digits really are different. Nothing in the app could join them again,
+// so a card split in two stayed split.
+//
+// Which two are the same card is a question only a person can answer, from the
+// statements, so this moves what it is told to and refuses anything doubtful.
+app.post('/api/credit-cards/merge-cards', requireAuth, async (req, res) => {
+  try {
+    if (!(await canAdminCreditCards(req.session))) return res.status(403).json({ error: 'Access denied' });
+    const bankName = String(req.body.bankName || '').trim();
+    const fromCard = String(req.body.fromCard || '').trim();
+    const intoCard = String(req.body.intoCard || '').trim();
+    if (!bankName || !fromCard || !intoCard) return res.status(400).json({ error: 'Bank and both card numbers are required.' });
+    if (fromCard === intoCard) return res.status(400).json({ error: 'Pick two different cards.' });
+
+    const [[from]] = await db.query('SELECT * FROM cc_cards WHERE bank_name=? AND card_number=?', [bankName, fromCard]);
+    const [[into]] = await db.query('SELECT * FROM cc_cards WHERE bank_name=? AND card_number=?', [bankName, intoCard]);
+    if (!from || !into) return res.status(404).json({ error: 'One of those cards is no longer there. Reload the page and try again.' });
+
+    // Two statements for the same month cannot both be this card's: either they
+    // are two different cards, or one is a duplicate to delete first. Refusing
+    // is the only safe answer -- cc_statements is UNIQUE (card_id, statement_date),
+    // so moving them would fail anyway, and naming the dates says what to look at.
+    const [clash] = await db.query(
+      `SELECT DATE_FORMAT(a.statement_date,'%Y-%m-%d') AS d
+         FROM cc_statements a JOIN cc_statements b
+           ON a.statement_date <=> b.statement_date
+        WHERE a.card_id=? AND b.card_id=? ORDER BY a.statement_date`, [from.id, into.id]);
+    if (clash.length) {
+      return res.status(409).json({
+        error: `Both cards have a statement dated ${clash.map(r => r.d).join(', ')}. `
+             + 'That means they are not the same card, or one statement is a duplicate — delete it first, then merge.',
+        clashes: clash.map(r => r.d),
+      });
+    }
+
+    const [moved] = await db.query('UPDATE cc_statements SET card_id=? WHERE card_id=?', [into.id, from.id]);
+    // The emptied card row is archived the same way the delete path archives an
+    // orphan, so the number it used to carry is still recoverable.
+    await archiveDeleted('cc_cards', [from], req, {
+      summary: r => `CC card: ${r.bank_name || ''} ${r.card_number || ''}`,
+      reason: `Merged into ${bankName} ${intoCard} — ${moved.affectedRows} statement(s) moved`,
+    });
+    await db.query('DELETE FROM cc_cards WHERE id=?', [from.id]);
+    res.json({ success: true, moved: moved.affectedRows, intoCard });
+  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // DELETE /api/credit-cards/transaction/:id

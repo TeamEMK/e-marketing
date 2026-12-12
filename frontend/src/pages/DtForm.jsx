@@ -18,8 +18,18 @@ const two = n => String(n).padStart(2, '0');
 const ymd = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 const dmy = d => `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()}`;
 const clockText = () => { const n = new Date(); return `${dmy(n)} ${two(n.getHours())}:${two(n.getMinutes())}:${two(n.getSeconds())}`; };
+// "Today" here must be IST, not the device's own timezone: the server
+// (getTodayOffIST, and the 8 PM "report not filled" reminder that reads
+// daily_tasks by entry_date) both work out today from server-UTC-time+5.5h,
+// entirely independent of anyone's device. Building this from a plain
+// `new Date()` instead reads the BROWSER's local calendar date, which
+// silently disagrees with the server whenever a device's system timezone
+// is not IST -- someone can submit "Today" here and still get read back as
+// the wrong date, so they show up on the reminder's "not filled" list
+// despite having filled it. Reported three times by different people.
+const istDate = offsetDays => { const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000); return new Date(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + offsetDays); };
 // Today and yesterday only.
-const dateOptions = () => [0, 1].map(i => { const d = new Date(); d.setDate(d.getDate() - i); return { value: ymd(d), label: `${i ? 'Yesterday' : 'Today'} (${dmy(d)})` }; });
+const dateOptions = () => [0, 1].map(i => { const d = istDate(-i); return { value: ymd(d), label: `${i ? 'Yesterday' : 'Today'} (${dmy(d)})` }; });
 
 let rowSeq = 0;
 const newRow = (prefill, departments) => {
@@ -51,8 +61,15 @@ export default function DtForm() {
       locked = !!hit;
       if (hit) notice = <>🔒 Extra Working for this date is already submitted — status: <b>{hit.status}</b>.{hit.status === 'pending' ? ' Delete it from Leave Tracker if you need to change it.' : ''}</>;
     } else {
-      try { const r = await api('/api/daily-tasks/status?date=' + day); locked = !!r.submitted; } catch (e) { locked = false; }
-      if (locked) notice = '🔒 You have already submitted for this date — entries are now locked.';
+      // The status also carries the filing time, so a reopened page still says
+      // when the day was filed.
+      let filedAt = '';
+      try {
+        const r = await api('/api/daily-tasks/status?date=' + day);
+        locked = !!r.submitted;
+        filedAt = r.submitted_at || '';
+      } catch (e) { locked = false; }
+      if (locked) notice = `🔒 You have already submitted for this date${filedAt ? ` at ${filedAt}` : ''} — entries are now locked.`;
     }
     if (!locked) { setRows([newRow(null, depts)]); legacy('ewAttachReset', 'dt'); setAttachTick(t => t + 1); }
     setCheck(c => ({ locked, notice: notice !== null ? notice : (c && c.notice) }));
@@ -101,7 +118,17 @@ export default function DtForm() {
 
   const submit = async () => {
     if (locked) return toast(extra ? 'Extra Working already submitted for this date' : 'Already submitted for this date', 'error');
-    const read = legacy('dtCheckRows', rows.map(r => ({ client: r.client, dept: r.dept, desc: r.desc, time: r.time })));
+    // dtCheckRows should never throw, but if it ever does this used to escape
+    // as an unhandled rejection -- no toast, nothing submitted, nothing
+    // visibly wrong either, the exact "I pressed Submit and nothing seemed
+    // off" symptom reported more than once.
+    let read;
+    try {
+      read = legacy('dtCheckRows', rows.map(r => ({ client: r.client, dept: r.dept, desc: r.desc, time: r.time })), date);
+    } catch (e) {
+      legacy('dtLogClientEvent', date, 'read_rows_exception', e.message);
+      return toast('Submit failed: ' + e.message, 'error');
+    }
     if (!read) return;
     if (extra && !files.length) return toast('Attach at least one file (a screenshot or PDF) as proof of the work.', 'error');
     setBusyText('Submitting...');
@@ -165,7 +192,10 @@ export default function DtForm() {
               <tr key={r.key} className="dt-row">
                 <td><SearchSelect className="dt-client" value={r.client} onChange={v => setRow(r.key, { client: v })} options={clientOpts(r.client)} placeholder="--select--" /></td>
                 <td><SearchSelect className="dt-dept" value={r.dept} onChange={v => setRow(r.key, { dept: v })} options={deptOpts} placeholder="--select--" /></td>
-                <td><textarea className="dt-desc" placeholder="What did you do?" value={r.desc} onChange={e => setRow(r.key, { desc: e.target.value })} /></td>
+                {/* spellCheck and lang are spelled out so the browser underlines
+                    typos here and offers corrections on right-click, whatever
+                    the page or the browser would otherwise default to. */}
+                <td><textarea className="dt-desc" placeholder="What did you do?" spellCheck="true" lang="en" value={r.desc} onChange={e => setRow(r.key, { desc: e.target.value })} /></td>
                 <td><input type="number" min="1" className="dt-time" placeholder="0" value={r.time} onChange={e => setRow(r.key, { time: e.target.value })} /></td>
                 <td><button className="dt-row-btn dt-btn-dup" onClick={() => dup(r)}>Dup</button></td>
                 <td><button className="dt-row-btn dt-btn-del" onClick={() => del(r.key)}>Del</button></td>

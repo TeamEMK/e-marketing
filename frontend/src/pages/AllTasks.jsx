@@ -94,8 +94,19 @@ function TaskRow({ t, tasksType, isAdmin, showClientCol }) {
   const isWaiting = t.waiting_approval == 1;
   const isChecklist = tasksType === 'checklist';
   // Client Tasks are delegation rows under the hood.
-  const editType = (isDelegateByMe || tasksType === 'clienttasks') ? 'delegation' : tasksType;
-  const isMyDelegation = (tasksType === 'delegation' || isDelegateByMe || tasksType === 'clienttasks') && String(t.assigned_by) === String(ME.id);
+  // "Delegate by Me" now carries both tables, so a row's buttons must follow
+  // the ROW's type, not the tab's -- deleting a checklist as a delegation
+  // would look for it in the wrong table and silently find nothing.
+  const editType = isDelegateByMe ? (t.type || 'delegation')
+                 : tasksType === 'clienttasks' ? 'delegation' : tasksType;
+  // A checklist you set for someone else is yours to manage, the same as a
+  // delegation you gave. This test named only the delegation tabs, so on the
+  // Checklist tab the assigner saw neither Edit nor Delete -- while the server
+  // allows both: canModifyTask asks "are you admin, HOD, admin_tasks, or the
+  // assigner", and never which tab you are looking at. So the person who set a
+  // recurring checklist had to ask an admin to delete their own series. The
+  // doer still sees nothing, which is what the server says too.
+  const isMyDelegation = (tasksType === 'delegation' || tasksType === 'checklist' || isDelegateByMe || tasksType === 'clienttasks') && String(t.assigned_by) === String(ME.id);
   const canEditThis = (isAdmin || isDelegateByMe || isMyDelegation) && canDo('edit_task');
   const canDeleteThis = (isAdmin || isDelegateByMe || isMyDelegation) && canDo('delete_task');
   const canReopenThis = canDo('reopen_task');
@@ -105,6 +116,11 @@ function TaskRow({ t, tasksType, isAdmin, showClientCol }) {
     && <button key="done" className="action-btn done" ref={css('margin-left:3px')} onClick={() => legacy('updateStatus', t.id, 'completed', 'alltasks', editType)}>Done</button>;
   const revise = !isDelegateByMe && !isChecklist && !isCompleted && !isWaiting
     && <button key="rev" className="action-btn revise" ref={css('margin-left:3px')} onClick={() => legacy('openReviseModal', t.id, editType)}>Revise</button>;
+  // The client has called this work off: it cannot be marked done (it never
+  // was) and must not be deleted (the record stays). Same conditions as
+  // Revise, plus: a task already on hold has nothing to ask for.
+  const hold = !isDelegateByMe && !isChecklist && !isCompleted && !isWaiting && t.status !== 'hold'
+    && <button key="hold" className="action-btn" ref={css('margin-left:3px;background:#f1f5f9;color:#475569')} onClick={() => legacy('holdTask', t.id, editType)} title="The client has stopped this work">⏸ Hold</button>;
   const reopen = isCompleted && canReopenThis
     && <button key="reo" className="action-btn reopen" ref={css('margin-left:3px')} onClick={() => legacy('reopenTask', t.id, 'alltasks', editType)} title="Reopen — mark as not done">↩ Reopen</button>;
   const waiting = label => isWaiting && <span key="wait" ref={css('font-size:11px;color:#f59e0b;font-weight:600;margin-left:4px')}>{label}</span>;
@@ -113,14 +129,17 @@ function TaskRow({ t, tasksType, isAdmin, showClientCol }) {
         canEditThis && <button key="edit" className="action-btn edit" ref={css('padding:4px 7px')} onClick={() => legacy('openEditTask', t.id, editType)} title="Edit">✏️</button>,
         canDeleteThis && <button key="del" className="action-btn delete" ref={css('padding:4px 7px;margin-left:3px')} onClick={() => legacy('deleteTask', t.id, editType)} title="Delete">🗑</button>,
         comments(BTN_COMMENTS + ';margin-left:3px', 'com'),
-        done, revise, reopen, waiting('⏳ Waiting'),
+        done, revise, hold, reopen, waiting('⏳ Waiting'),
       ]
-    : [comments(BTN_COMMENTS, 'com'), done, revise, reopen, waiting('⏳ Waiting Approval')];
+    : [comments(BTN_COMMENTS, 'com'), done, revise, hold, reopen, waiting('⏳ Waiting Approval')];
   const sDone = Number(t.subtasks_done || 0), sPending = Number(t.subtasks_pending || 0);
   const rowProps = isClickable
     ? { onClick: () => legacy('openTaskDetail', t), ref: css('cursor:pointer'), title: 'Click to view details' }
     : {};
-  const statusCls = ['pending', 'completed', 'revised'].includes(t.status) ? t.status : 'pending';
+  // 'hold' belongs in this list: without it a parked task fell through to the
+  // 'pending' fallback and wore the red Pending badge, which is the one thing
+  // the hold status exists to stop it claiming.
+  const statusCls = ['pending', 'completed', 'revised', 'hold'].includes(t.status) ? t.status : 'pending';
   return (
     <tr {...rowProps}>
       <td ref={css('white-space:nowrap;padding-right:12px')} onClick={stop}>{spaced(actions)}</td>

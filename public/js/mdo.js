@@ -288,7 +288,7 @@ function _ccTopPush(patch) {
 async function loadCreditCards() {
   const dd = document.getElementById('ccBankDropdown');
   // Read-only viewers get no statement upload
-  if (!_ccTopPush({ banks: CC_BANKS, bank: _ccActiveBank || '', canEdit: ccCanEdit() })) {
+  if (!_ccTopPush({ banks: CC_BANKS, bank: _ccActiveBank || '', canEdit: ccCanEdit(), canAdmin: ccCanAdmin() })) {
     if (dd) {
       dd.innerHTML = '<option value="">— Select Bank —</option>' +
         CC_BANKS.map(b => `<option value="${b}">${b}</option>`).join('');
@@ -917,6 +917,9 @@ function ccPaintBankHead() {
   const view = bank && _ccData[bank] ? {
     cards: Object.keys(_ccData[bank]), active: _ccActiveCard, color: CC_BANK_COLORS[bank] || '#64748b',
     filter: { ..._ccFilter }, label: ccFilterLabel(), sub: ccFilterSubLabel(),
+    // Drives the small button attached to each card tab: ✎ on the selected one
+    // (rename), ⇄ on the others (merge into the selected one). Admin only.
+    canAdmin: ccCanAdmin(),
   } : {};
   if (CC_BANK_HEAD_REACT) return CC_BANK_HEAD_REACT(view);
   emkReactMount('ccbankhead', document.getElementById('ccBankHead'));
@@ -1312,6 +1315,109 @@ function ccSearchTxns(si) {
   ccRefreshSummaryIfOpen(si);
 }
 
+// ── "Recently deleted", with Undo (frontend/src/pages/CcDeleted.jsx) ──────
+// Deleting a statement takes its transactions, and the card too when it was the
+// card's last one. All of it is archived, but putting it back used to mean
+// finding three separate entries on the Logs page and restoring them in the
+// right order — so in practice a mis-click could not be undone.
+let CC_DELETED_REACT = null, _ccDeletedView = null;
+function ccDeletedSetReact(fn) { CC_DELETED_REACT = fn; if (fn && _ccDeletedView) fn(_ccDeletedView); }
+function _ccDeletedPush(view) {
+  _ccDeletedView = view;
+  if (CC_DELETED_REACT) { CC_DELETED_REACT(view); return true; }
+  const root = document.getElementById('ccDeletedRoot');
+  if (!root) return false;
+  emkReactMount('ccdeleted', root);
+  return true;
+}
+function ccCloseDeleted() { _ccDeletedPush(null); }
+
+async function ccOpenDeleted() {
+  if (!ccCanAdmin()) return;
+  _ccDeletedPush({ loading: true, rows: [] });
+  const r = await api('/api/credit-cards/deleted');
+  if (!r || r.error) return _ccDeletedPush({ error: (r && r.error) || 'Could not read the deleted statements', rows: [] });
+  _ccDeletedPush({ rows: r.rows || [] });
+}
+
+async function ccUndoDeleted(archiveId) {
+  if (!ccCanAdmin() || !_ccDeletedView) return;
+  // The row being put back is marked so its button says so and the others are
+  // held, since a restore writes several tables and should not be raced.
+  _ccDeletedPush({ ..._ccDeletedView, busy: archiveId });
+  const r = await api(`/api/credit-cards/deleted/${archiveId}/restore`, 'POST');
+  if (!r || r.error) {
+    _ccDeletedPush({ ..._ccDeletedView, busy: null });
+    return showToast((r && r.error) || 'Undo failed', 'error');
+  }
+  try {
+    const fresh = await api('/api/credit-cards/data');
+    if (fresh && !fresh.error) { _ccDeletedData(fresh); }
+  } catch (e) {}
+  const back = await api('/api/credit-cards/deleted');
+  _ccDeletedPush({ rows: (back && back.rows) || [], busy: null });
+  const bits = [`${r.transactions} transaction${r.transactions === 1 ? '' : 's'}`];
+  if (r.cardRestored) bits.push('and its card');
+  showToast(`Statement is back with ${bits.join(' ')}`);
+  // A row that could not come back is said out loud, not swallowed.
+  if ((r.failed || []).length) showToast(`${r.failed.length} transaction(s) could not be put back`, 'error');
+}
+
+// The page redraw after an undo, kept out of ccUndoDeleted so the pop-up stays
+// open and in step while the page behind it refreshes.
+function _ccDeletedData(fresh) {
+  _ccData = fresh;
+  ccSyncPreviewUrls();
+  ccRenderDetail();
+}
+
+// Rename a card. The number shown is whatever the statement was parsed as, and
+// SCB prints an account number where the card number belongs — merging cannot
+// fix that, because the number kept is the one that was selected.
+async function ccRenameCard(cardNum) {
+  if (!ccCanAdmin()) return;
+  const bank = _ccActiveBank;
+  if (!bank || !cardNum) return;
+  const next = await appPromptText(
+    `What should this card be called? Its ${(_ccData[bank]?.[cardNum] || []).length} statement(s) stay where they are — only the label changes.`,
+    { title: 'Rename card', value: cardNum, placeholder: 'e.g. 454198XXXXXX1311', okLabel: 'Rename' });
+  if (next === null) return;
+  const clean = String(next).trim();
+  if (!clean || clean === cardNum) return;
+  const r = await api('/api/credit-cards/card', 'PATCH', { bankName: bank, cardNumber: cardNum, newNumber: clean });
+  if (!r || r.error) return showToast((r && r.error) || 'Rename failed', 'error');
+  try {
+    const fresh = await api('/api/credit-cards/data');
+    if (fresh && !fresh.error) { _ccData = fresh; ccSyncPreviewUrls(); }
+  } catch (e) {}
+  if (_ccActiveCard === cardNum) _ccActiveCard = r.cardNumber;
+  ccRenderDetail();
+  showToast(`Renamed to ${r.cardNumber}`);
+}
+
+// Fold `fromCard` into the card that is currently selected. The server decides
+// whether it is allowed — it refuses when both carry a statement for the same
+// month, because then they are not one card.
+async function ccMergeCard(fromCard) {
+  if (!ccCanAdmin()) return;
+  const bank = _ccActiveBank, intoCard = _ccActiveCard;
+  if (!bank || !intoCard || fromCard === intoCard) return;
+  const n = (_ccData[bank]?.[fromCard] || []).length;
+  const ok = await appConfirm(
+    `Move ${n} statement${n === 1 ? '' : 's'} from ${fromCard} into ${intoCard}?\n\n`
+    + `${fromCard} will stop being listed as a separate card. Do this only when both numbers are the same card.`,
+    'Merge into the selected card?');
+  if (!ok) return;
+  const r = await api('/api/credit-cards/merge-cards', 'POST', { bankName: bank, fromCard, intoCard });
+  if (!r || r.error) return showToast((r && r.error) || 'Merge failed', 'error');
+  try {
+    const fresh = await api('/api/credit-cards/data');
+    if (fresh && !fresh.error) { _ccData = fresh; ccSyncPreviewUrls(); }
+  } catch (e) {}
+  ccRenderDetail();
+  showToast(`Merged into ${intoCard} — ${r.moved} statement${r.moved === 1 ? '' : 's'} moved`);
+}
+
 async function ccDeleteStatement(bank, cardNum, stmtIdx) {
   if (!ccCanAdmin()) return;
   if (!_ccData[bank]?.[cardNum]) return;
@@ -1614,12 +1720,27 @@ function ccRenderDetail() {
   // Auto-select first card if none active or active card not in this bank
   if (!_ccActiveCard || !bankData[_ccActiveCard]) _ccActiveCard = cards[0];
 
-  // Card number tabs
-  const cardTabs = cards.map(cn => `
-    <button onclick="ccSelectCard(${jsArg(cn)})"
-      style="padding:7px 16px;border-radius:20px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid ${cn===_ccActiveCard?color:'#e2e8f0'};background:${cn===_ccActiveCard?color:'#fff'};color:${cn===_ccActiveCard?'#fff':'#374151'};transition:all .15s;white-space:nowrap">
+  // Card number tabs. The same card can be listed twice — the mask changes
+  // between uploads, or a statement's number was read wrong — so an admin gets
+  // a ⇄ on every card that is NOT selected: it folds that one into the selected
+  // card. The selected card is the one that stays, which is why it has no ⇄.
+  const canAdmin = ccCanAdmin();
+  const canMerge = canAdmin && cards.length > 1;
+  const cardTabs = cards.map(cn => {
+    const active = cn === _ccActiveCard;
+    const extra = !canAdmin ? null
+      : active ? { icon: '✎', call: 'ccRenameCard', title: 'This number is wrong? Rename this card. Its statements stay where they are.' }
+      : canMerge ? { icon: '⇄', call: 'ccMergeCard', title: 'Same card as the selected one? Move its statements across and drop this number.' }
+      : null;
+    const tab = `<button onclick="ccSelectCard(${jsArg(cn)})"
+      style="padding:7px 16px;border-radius:${extra?'20px 0 0 20px':'20px'};font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid ${active?color:'#e2e8f0'};background:${active?color:'#fff'};color:${active?'#fff':'#374151'};transition:all .15s;white-space:nowrap">
       💳 ${dtEscape(cn)}
-    </button>`).join('');
+    </button>`;
+    if (!extra) return tab;
+    const side = `<button onclick="${extra.call}(${jsArg(cn)})" title="${dtEscape(extra.title)}"
+      style="padding:0 10px;border-radius:0 20px 20px 0;font-size:12px;line-height:1;cursor:pointer;border:1.5px solid ${active?color:'#e2e8f0'};border-left:none;background:${active?color:'#fff'};color:${active?'#fff':'#64748b'}">${extra.icon}</button>`;
+    return `<span style="display:inline-flex;align-items:stretch">${tab}${side}</span>`;
+  }).join('');
 
   panel.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:16px;flex-wrap:wrap">

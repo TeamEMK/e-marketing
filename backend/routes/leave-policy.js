@@ -1,6 +1,7 @@
 // Leave & WFH Policy acknowledgement. Every team member signs the policy once
 // (ticks the box, their name is filled from their account, and they upload an
-// image of their signature). It does not block leave or WFH requests. After
+// image of their signature). Until they do, POST /api/leaves turns them away:
+// no full day, half day, work from home or extra working. After
 // signing, the policy stays on top of the Leave Tracker as a notice. Admins see who has
 // signed, when, with the signature, and who has not.
 //
@@ -26,6 +27,18 @@ module.exports = function registerLeavePolicyRoutes(app, deps) {
         UNIQUE KEY uq_policy_ack (user_id, policy_version)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`).catch(e => { _table = null; throw e; });
     return _table;
+  }
+
+  // Has this person signed the policy that is current right now? Handed back to
+  // server.js so POST /api/leaves can refuse without keeping its own copy of
+  // POLICY_VERSION — a second copy would go stale the next time the text changes
+  // and would quietly let everyone back in.
+  async function hasSignedPolicy(userId) {
+    await ensureTable();
+    const [[row]] = await db.query(
+      'SELECT 1 AS ok FROM policy_acknowledgements WHERE user_id=? AND policy_version=? LIMIT 1',
+      [userId, POLICY_VERSION]);
+    return !!row;
   }
 
   // Mine: signed or not, and when (the signature too, for the notice).
@@ -73,4 +86,5 @@ module.exports = function registerLeavePolicyRoutes(app, deps) {
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
 
+  return { hasSignedPolicy, POLICY_VERSION };
 };

@@ -25,7 +25,7 @@
 <link rel="stylesheet" href="/css/forms.css?v=20261101a"/>
 <link rel="stylesheet" href="/css/features.css?v=20261027c"/>
 <link rel="stylesheet" href="/css/mobile.css?v=20261027c"/>
-<link rel="stylesheet" href="/css/overlays.css?v=20261027c"/>
+<link rel="stylesheet" href="/css/overlays.css?v=20261117a"/>
 <link rel="stylesheet" href="/css/mobile-pass.css?v=20261120r"/>
 <link rel="stylesheet" href="/css/leads.css?v=20261027c"/>
 <link rel="stylesheet" href="/css/voice.css?v=20261027c"/>
@@ -96,6 +96,15 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
       <span class="nav-label-text">My Portal</span>
     </div>
+    <!-- AI Master Dashboard. An outside site, opened in a new tab, so this is a
+         link and not a page: no navigate(), no #page- section. It used to be a
+         top-bar button that only existed on the dashboard, which meant leaving
+         whatever you were doing to reach it. Everyone sees it, as the button
+         did. openAiDashboard() lives in dashboard.js, beside the URL. -->
+    <div class="nav-item" id="nav-ai-dashboard" onclick="openAiDashboard()" title="Opens the AI Master Dashboard in a new tab">
+      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" stroke-width="2"/><path stroke-linecap="round" stroke-width="2" d="M9.5 3v4M14.5 3v4M9.5 17v4M14.5 17v4M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4"/></svg>
+      <span class="nav-label-text">AI Dashboard</span>
+    </div>
 
     <div class="nav-group" data-group="work">
       <div class="nav-group-header" onclick="toggleNavGroup(this)">
@@ -155,6 +164,13 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
           <span class="nav-label-text">Leave Tracker</span>
         </div>
+        <!-- Holidays opens the holiday modal (openHoliday in tasks.js), it is not
+             a page. Admin only, as the top-bar button was: core.js sets the
+             display, so it stays hidden here. -->
+        <div class="nav-item" id="nav-holidays" style="display:none" onclick="openHoliday()">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 2.5v4M16 2.5v4M3 10h18M6 4.5h12a3 3 0 013 3V18a3 3 0 01-3 3H6a3 3 0 01-3-3V7.5a3 3 0 013-3z"/><path stroke-linecap="round" stroke-width="2" d="M8.5 14h.01M12 14h.01M15.5 14h.01M8.5 17.5h.01M12 17.5h.01"/></svg>
+          <span class="nav-label-text">Holidays</span>
+        </div>
         <div class="nav-item" id="nav-compliance" style="display:none" onclick="navigate('compliance',this)">
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"/></svg>
           <span class="nav-label-text">Compliance</span>
@@ -193,6 +209,29 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
           <span class="nav-label-text">Payment Request</span>
         </div>
+        <!-- Salary Calculator: a month's pay from approved leave, WFH and extra
+             working. Only the user ids in SALARY_VIEWER_IDS (server.js) get
+             ME.canSeeSalary, and core.js sets the display from it; every route
+             behind the page makes the same check. Not grantable through
+             Access Control. -->
+        <div class="nav-item" id="nav-salary" style="display:none" onclick="navigate('salary',this)" title="A month's pay from approved leave, WFH and extra working">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v18M8.5 7.5h5a2.5 2.5 0 010 5h-3a2.5 2.5 0 000 5h5"/></svg>
+          <span class="nav-label-text">Salary Calculator</span>
+        </div>
+        <!-- Payroll Register: the accountant's month-wide sheet. Same single
+             flag as the Salary Calculator above -- ME.canSeeSalary. -->
+        <div class="nav-item" id="nav-payroll" style="display:none" onclick="navigate('payroll',this)" title="Every employee's month in one sheet, ready to export">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 3h10a2 2 0 012 2v14a2 2 0 01-2 2H7a2 2 0 01-2-2V5a2 2 0 012-2z"/><path stroke-linecap="round" stroke-width="2" d="M9 8h6M9 12h6M9 16h3"/></svg>
+          <span class="nav-label-text">Payroll Register</span>
+        </div>
+        <!-- Attendance Register: a month's calendar of everyone's day-by-day
+             status (present, late, absent, half day, WFH, etc.) with LOP /
+             EPF / ESI / PT summary cards. Same single flag as the two above
+             -- ME.canSeeSalary (SALARY_VIEWER_IDS, server.js). -->
+        <div class="nav-item" id="nav-attendance-register" style="display:none" onclick="navigate('attendance-register',this)" title="Everyone's day-by-day attendance for the month">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/></svg>
+          <span class="nav-label-text">Attendance Register</span>
+        </div>
       </div>
     </div>
 
@@ -214,6 +253,14 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
         <div class="nav-item" id="nav-dms" style="display:none" onclick="navigate('dms',this)">
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
           <span class="nav-label-text">DMS</span>
+        </div>
+        <!-- BA Credentials: the EMK Client Credentials sheet. Only the user ids in
+             BA_CREDENTIALS_VIEWER_IDS (server.js) get ME.canSeeEmkCredentials,
+             and core.js sets the display from it -- the same single test the
+             top-bar button used, so nobody new can see it. -->
+        <div class="nav-item" id="nav-ba-creds" style="display:none" onclick="navigate('emkcreds',this)" title="Client credentials, from the EMK Client Credentials sheet">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a4 4 0 11-3.3 6.3L9 16H7v2H5v2H2.5v-2.6l6.2-6.2A4 4 0 0115 7z"/><path stroke-linecap="round" stroke-width="2" d="M15.5 10.5h.01"/></svg>
+          <span class="nav-label-text">BA Credentials</span>
         </div>
       </div>
     </div>
@@ -252,10 +299,10 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
     </div>
 
     <div class="nav-divider"></div>
-    <div class="nav-item" onclick="navigate('attendance',this)">
-      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 2m6-2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-      <span class="nav-label-text">Attendance</span>
-    </div>
+    <!-- Attendance is off the sidebar for now, at the user's request (2026-12-05).
+         Only this nav item was taken out: #page-attendance below, the route in
+         hrm.js, Attendance.jsx and the backend are all still here, so putting
+         the tab back is this block and nothing else. -->
     <div class="nav-item" onclick="navigate('profile',this)">
       <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
       <span class="nav-label-text">Profile</span>
@@ -520,7 +567,8 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       <div class="tab-group">
         <div class="tab" id="statusTabAll" onclick="filterTaskStatus('all',this)">All</div>
         <div class="tab active" id="statusTabPending" onclick="filterTaskStatus('pending',this)">Pending</div>
-        <div class="tab" id="statusTabUpcoming" onclick="filterTaskStatus('upcoming',this)">Upcoming</div>
+        <div class="tab" id="statusTabUpcoming" onclick="filterTaskStatus('upcoming',this)">Upcoming - This month</div>
+        <div class="tab" id="statusTabUpcomingLater" onclick="filterTaskStatus('upcomingLater',this)" title="Due next month or later">Upcoming</div>
         <div class="tab" id="statusTabCompleted" onclick="filterTaskStatus('completed',this)">Completed</div>
         <div class="tab" id="statusTabReason" onclick="filterTaskStatus('reasonmissing',this)" title="Delegation tasks finished after their due date with no reason given yet">⚠ Reason missing</div>
       </div>
@@ -1724,6 +1772,299 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
   <div id="ekAddRoot" data-react="1" data-react-quiet="1"></div>
 
   <!-- ══════════════════════════════════════
+       SALARY CALCULATOR — SALARY_VIEWER_IDS only (public/js/salary.js).
+       The monthly salary is typed in here and never stored: the database has
+       no salary column for employees, and adding one would leave everybody's
+       pay at rest behind whatever the next permission change does.
+  ══════════════════════════════════════ -->
+  <div id="page-salary" class="page">
+    <style>
+      /* var(--dk-*) are only defined by the dark theme, so the fallback is the
+         light look and no second rule set is needed. */
+      #page-salary .sal-bar{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px}
+      #page-salary .sal-f{display:flex;flex-direction:column;gap:4px}
+      #page-salary .sal-f label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft)}
+      #page-salary .sal-f select,#page-salary .sal-f input{padding:10px 12px;font-size:14px;border:1.5px solid var(--dk-line,#e2e8f0);border-radius:8px;background:var(--dk-card,#fff);color:var(--ink)}
+      #page-salary .sal-f select{min-width:260px}
+      #page-salary .sal-f input{min-width:150px}
+      #page-salary .sal-card{background:var(--dk-card,#fff);border:1px solid var(--dk-line,#e2e8f0);border-radius:12px;padding:18px}
+      #page-salary .sal-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--dk-line,#f1f5f9);padding-bottom:14px}
+      #page-salary .sal-emp{font-size:19px;font-weight:700;color:var(--ink)}
+      #page-salary .sal-sub{font-size:12.5px;color:var(--ink-soft);margin-top:3px}
+      #page-salary .sal-net{text-align:right}
+      #page-salary .sal-net-label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft)}
+      #page-salary .sal-net-amt{font-size:28px;font-weight:800;color:#16a34a;line-height:1.15}
+      #page-salary .sal-lines{margin-top:12px}
+      #page-salary .sal-line{display:flex;justify-content:space-between;align-items:baseline;gap:14px;padding:8px 0;border-bottom:1px dashed var(--dk-line,#f1f5f9)}
+      #page-salary .sal-line-label{font-size:14px;font-weight:600;color:var(--ink)}
+      #page-salary .sal-line-detail{display:block;font-size:12px;color:var(--ink-soft);margin-top:2px}
+      #page-salary .sal-line-a{font-size:15px;font-weight:600;white-space:nowrap;color:var(--ink)}
+      #page-salary .sal-plus .sal-line-a{color:#16a34a}
+      #page-salary .sal-minus .sal-line-a{color:#dc2626}
+      #page-salary .sal-total{border-bottom:none;border-top:2px solid var(--dk-line,#e2e8f0);margin-top:4px;padding-top:12px}
+      #page-salary .sal-total .sal-line-label,#page-salary .sal-total .sal-line-a{font-size:17px;font-weight:800}
+      #page-salary .sal-sec{margin-top:18px}
+      #page-salary .sal-sec h3{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:#1f4e78}
+      #page-salary .sal-tbl{width:100%;border-collapse:collapse;font-size:13.5px}
+      #page-salary .sal-tbl th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--ink-soft);padding:6px 10px 6px 0;border-bottom:1px solid var(--dk-line,#e2e8f0);font-weight:600}
+      #page-salary .sal-tbl td{padding:7px 10px 7px 0;border-bottom:1px solid var(--dk-line,#f1f5f9);color:var(--ink)}
+      #page-salary .sal-tbl .sal-r{text-align:right;padding-right:0}
+      #page-salary .sal-why{color:var(--ink-soft);font-size:12px}
+      #page-salary .sal-nil td{opacity:.55}
+      #page-salary .sal-chips{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 6px}
+      #page-salary .sal-chip{font-size:12px;font-weight:600;color:#1e40af;background:#dbeafe;border-radius:10px;padding:3px 9px}
+      #page-salary .sal-note{font-size:12.5px;color:var(--ink-soft)}
+      #page-salary .sal-warn{margin-top:16px;font-size:13px;color:var(--ink);background:rgba(234,179,8,.12);border:1px solid rgba(234,179,8,.45);border-left-width:4px;border-radius:8px;padding:12px 14px;line-height:1.55}
+      #page-salary .sal-warn strong{display:block;margin-bottom:4px}
+      #page-salary .sal-warn ul{margin:6px 0 0;padding-left:20px}
+      #page-salary .sal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px;flex-wrap:wrap}
+
+      /* ── The salary slip ──────────────────────────────────────────────
+         Hidden on screen; the only thing left standing when printing, which
+         is how "Download PDF" works here: the browser's own print dialog
+         offers Save as PDF, so there is no PDF library on the page at all.
+         Every selector below is scoped under #salSlip -- the markup inside
+         uses plain tag names (header, section, h3, table, footer) and short
+         class names (.split, .net, .total, .num) exactly as the richer
+         design was handed over, and without the #salSlip prefix on each one
+         those generic selectors would restyle every <table>, <section> and
+         <footer> in the rest of the app, not just the slip. */
+      #salSlip{display:none}
+      @media print{
+        body{background:#fff!important}
+        body > *{display:none!important}
+        #salSlip{display:block!important;position:static}
+        @page{size:A4;margin:8mm}
+      }
+      #salSlip{
+        --slip-accent:#10395b; --slip-light:#edf0f2; --slip-line:#555;
+        font-family:Arial,Helvetica,sans-serif; font-size:9.5pt; line-height:1.2; color:#111;
+      }
+      #salSlip *{box-sizing:border-box}
+      /* Printing without "Background graphics" ticked (the default) drops
+         every background-color and washes out any white-on-colour text along
+         with it -- NET SALARY PAYABLE and the section headings looked pale
+         and barely bold in the printed PDF for exactly this reason. Force
+         colours and backgrounds to print regardless of that setting. */
+      #salSlip,#salSlip *{-webkit-print-color-adjust:exact;print-color-adjust:exact;color-adjust:exact}
+      #salSlip .slip{width:190mm;margin:0 auto;padding:3mm;border:1px solid #222;background:#fff}
+
+      /* Company header */
+      #salSlip header{display:grid;grid-template-columns:63% 37%;align-items:center;border-bottom:2px solid var(--slip-accent);padding-bottom:2mm;margin-bottom:2.5mm}
+      #salSlip .brand{padding-right:3mm}
+      #salSlip .brand-logo{display:block;width:44mm;height:auto;margin-bottom:.8mm}
+      #salSlip .brand strong{font-size:11pt}
+      #salSlip .address{margin-top:1.5mm;font-size:8.8pt;overflow-wrap:anywhere}
+      #salSlip .period{border-left:1px solid var(--slip-line);padding-left:4mm;text-align:center}
+      #salSlip .period h2{background:var(--slip-accent);color:#fff;padding:2.5mm 1mm;margin:0 0 2mm;font-size:20pt;line-height:1}
+      #salSlip .period strong{display:block;font-size:16pt;margin-top:.8mm}
+
+      /* Section headings */
+      #salSlip section{margin-bottom:2mm;break-inside:avoid}
+      #salSlip h3{margin:0 0 .8mm;background:var(--slip-accent);color:#fff;padding:1mm 2.5mm;font-size:10.5pt;line-height:1.1}
+
+      /* Table styling */
+      #salSlip table{border-collapse:collapse;width:100%;table-layout:fixed}
+      #salSlip th,#salSlip td{border:1px solid var(--slip-line);padding:.8mm 2mm;vertical-align:middle;overflow-wrap:anywhere}
+      #salSlip th{background:var(--slip-light);text-align:left}
+      #salSlip .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+      #salSlip .center{text-align:center}
+      #salSlip .employee th{background:#f4f4f4;width:23%}
+      #salSlip .employee td{width:27%}
+      #salSlip .basis th{background:#fff;text-align:center;border-bottom:0;padding-bottom:.5mm}
+      #salSlip .basis .value td{text-align:center;font-size:15pt;font-weight:700;border-top:0;padding-top:.3mm}
+      #salSlip .note{font-size:8.5pt;font-style:italic;background:#f2f3f4}
+      #salSlip .note.warn{color:#92400e;background:#fffbeb;border:1px solid #fde68a;padding:1.5mm 2.5mm;margin-top:3mm;font-style:normal}
+      #salSlip .total td{background:var(--slip-light);font-weight:700}
+      #salSlip .bold-row td{font-weight:700}
+
+      /* Earnings and deductions, side by side */
+      #salSlip .split{display:grid;grid-template-columns:1fr 1fr;gap:4mm}
+      #salSlip .split section{margin-bottom:0}
+      #salSlip .split .total td{background:#e1e7ec;font-size:11pt}
+      #salSlip .detail{display:block;font-size:8.5pt;color:#555}
+
+      /* Net salary */
+      #salSlip .net{margin-top:2mm;border:1px solid var(--slip-accent);break-inside:avoid}
+      #salSlip .net-main{display:flex;align-items:center;justify-content:space-between;gap:3mm;background:var(--slip-accent);color:#fff;padding:2.2mm 3mm;font-size:15pt;font-weight:700}
+      #salSlip .net-main span:last-child{font-size:19pt;white-space:nowrap}
+      #salSlip .words{padding:1.3mm 3mm;background:var(--slip-light);font-size:9.5pt}
+
+      /* Footer / signature */
+      #salSlip footer{display:grid;grid-template-columns:1fr 1fr;gap:4mm;align-items:end;margin-top:2.5mm;font-size:8.5pt;break-inside:avoid}
+      #salSlip .sign{border-left:1px solid var(--slip-line);text-align:center;padding:1.5mm 4mm 0}
+      #salSlip .sign-line{border-top:1px solid #222;padding-top:1mm;margin-top:2.5mm}
+
+      @media screen{
+        #salSlip .slip{margin:0 auto}
+      }
+      @media(max-width:768px){
+        #page-salary .sal-f,#page-salary .sal-f select,#page-salary .sal-f input{width:100%;min-width:0}
+        #page-salary .sal-net{text-align:left}
+      }
+    </style>
+    <div class="sal-bar">
+      <div class="sal-f">
+        <label for="salEmp">Employee</label>
+        <select id="salEmp"><option value="">Loading…</option></select>
+      </div>
+      <div class="sal-f">
+        <label for="salMonth">Month</label>
+        <input type="month" id="salMonth">
+      </div>
+      <div class="sal-f">
+        <label for="salAmount">Monthly salary (₹)</label>
+        <input type="number" id="salAmount" min="0" step="1" placeholder="25000" onkeydown="if(event.key==='Enter')salCalculate()">
+      </div>
+      <button class="btn-primary" onclick="salCalculate()">Calculate</button>
+    </div>
+    <div class="sal-note" style="margin-bottom:12px">
+      Worked out from this person's <strong>approved</strong> leave, work-from-home and
+      extra-working records for the month. The salary you type is not saved.
+    </div>
+    <div id="salResult"></div>
+  </div>
+
+  <!-- ══════════════════════════════════════
+       PAYROLL REGISTER — SALARY_VIEWER_IDS only (public/js/payroll.js).
+       The accountant's month-wide sheet. Basic salaries live in the browser,
+       never on the server, for the same reason the Salary Calculator keeps none.
+  ══════════════════════════════════════ -->
+  <div id="page-payroll" class="page">
+    <style>
+      #page-payroll .pr-bar{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px}
+      #page-payroll .pr-f{display:flex;flex-direction:column;gap:4px}
+      #page-payroll .pr-f label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft)}
+      #page-payroll .pr-f input{padding:10px 12px;font-size:14px;border:1.5px solid var(--dk-line,#e2e8f0);border-radius:8px;background:var(--dk-card,#fff);color:var(--ink)}
+      #page-payroll .pr-filters{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+      #page-payroll .pr-filters input,#page-payroll .pr-filters select{padding:8px 11px;font-size:13px;border:1.5px solid var(--dk-line,#e2e8f0);border-radius:8px;background:var(--dk-card,#fff);color:var(--ink)}
+      #page-payroll .pr-search{min-width:250px}
+      #page-payroll .pr-count{font-size:12px;color:var(--ink-soft);font-weight:600}
+      #page-payroll .pr-clear{padding:7px 13px;font-size:12.5px;font-weight:600;border:1.5px solid var(--dk-line,#e2e8f0);border-radius:8px;background:transparent;color:var(--ink-soft);cursor:pointer}
+      #page-payroll .pr-clear:hover{background:var(--dk-card-2,#f1f5f9);color:var(--ink)}
+      /* The banded heading row: it is what tells you the sheet reads left to
+         right as a working — plus columns, a total, minus columns, a payable,
+         then the same again in money. */
+      #page-payroll .pr-group th{font-size:9.5px;letter-spacing:.6px;padding:6px 8px 5px;border-bottom:1px solid var(--dk-line,#e2e8f0);background:var(--dk-card-2,#f1f5f9);color:var(--ink-soft)}
+      #page-payroll .pr-group th[colspan]{border-left:1px solid var(--dk-line,#e2e8f0);border-right:1px solid var(--dk-line,#e2e8f0)}
+      #page-payroll .pr-tbl thead tr:nth-child(2) th{top:28px}
+      #page-payroll .pr-sum,#page-payroll .pr-pay,#page-payroll td.pr-sum,#page-payroll td.pr-pay{font-weight:800;background:rgba(79,70,229,.05)}
+      #page-payroll td.pr-sum,#page-payroll td.pr-pay{text-align:center}
+      #page-payroll .pr-good{color:#16a34a;font-weight:700}
+      #page-payroll td.pr-money{text-align:right;white-space:nowrap}
+      /* The day count that produced a money figure, kept beside it so the
+         sheet still says how many even before a salary is typed. */
+      #page-payroll .pr-days{font-size:11px;color:var(--ink-soft);font-weight:600;margin-left:3px}
+      #page-payroll .pr-sortable{cursor:pointer;user-select:none}
+      #page-payroll .pr-sortable:hover{color:var(--accent)}
+      #page-payroll .pr-sorted{color:var(--accent)}
+      #page-payroll .pr-empty{padding:28px;text-align:center;font-size:13.5px;color:var(--ink-soft)}
+      #page-payroll .pr-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:12px;font-size:13.5px;color:var(--ink)}
+      #page-payroll .pr-total{text-align:right}
+      #page-payroll .pr-total-label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft)}
+      #page-payroll .pr-total-amt{font-size:24px;font-weight:800;color:#16a34a;line-height:1.2}
+      /* The table scrolls inside this box rather than letting the page scroll,
+         which is what makes position:sticky on the header actually hold: a
+         sticky th only sticks to its own scrolling ancestor. 45 rows and 13
+         columns otherwise leave you looking at bare numbers with no headings. */
+      #page-payroll .pr-scroll{overflow:auto;max-height:calc(100vh - 290px);min-height:320px;border:1px solid var(--dk-line,#e2e8f0);border-radius:12px;background:var(--dk-card,#fff)}
+      #page-payroll .pr-tbl{width:100%;border-collapse:collapse;font-size:13px}
+      #page-payroll .pr-tbl th{position:sticky;top:0;z-index:1;background:var(--dk-card-2,#f8fafc);text-align:center;font-size:10.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--ink-soft);font-weight:700;padding:9px 8px;border-bottom:1.5px solid var(--dk-line,#e2e8f0);white-space:nowrap}
+      #page-payroll .pr-tbl th:first-child{text-align:left}
+      #page-payroll .pr-tbl td{padding:5px 8px;border-bottom:1px solid var(--dk-line,#f1f5f9);color:var(--ink)}
+      #page-payroll .pr-tbl tbody tr:hover{background:var(--dk-card-2,#f8fafc)}
+      #page-payroll .pr-c{text-align:center;white-space:nowrap}
+      /* The name column stays put while the figures scroll sideways, or a row
+         in the middle of thirteen columns is just numbers with no owner.
+         It needs its own background, since a sticky cell would otherwise show
+         the cells sliding underneath it. */
+      #page-payroll .pr-tbl th:first-child,
+      #page-payroll .pr-tbl td:first-child{position:sticky;left:0;z-index:2;background:var(--dk-card,#fff)}
+      #page-payroll .pr-tbl th:first-child{z-index:3;background:var(--dk-card-2,#f8fafc)}
+      #page-payroll .pr-tbl tbody tr:hover td:first-child{background:var(--dk-card-2,#f8fafc)}
+      #page-payroll .pr-name{white-space:nowrap;font-weight:600}
+      #page-payroll .pr-dept{display:block;font-size:11px;font-weight:400;color:var(--ink-soft)}
+      #page-payroll .pr-in{padding:5px 7px;font-size:13px;text-align:center;border:1px solid var(--dk-line,#e2e8f0);border-radius:6px;background:transparent;color:var(--ink)}
+      #page-payroll .pr-in:focus{outline:2px solid var(--accent);outline-offset:-1px}
+      #page-payroll .pr-in-text{text-align:left;width:190px}
+      /* Extra pay with no reason: red until somebody writes one. */
+      #page-payroll .pr-missing{border-color:#dc2626;background:rgba(220,38,38,.07)}
+      #page-payroll .pr-missing::placeholder{color:#dc2626;opacity:.9}
+      #page-payroll .pr-reason,#page-payroll .pr-advance-reason{text-align:left}
+      #page-payroll .pr-pay .pr-in{font-weight:700}
+      #page-payroll .pr-ctc{font-weight:700;text-align:right}
+      #page-payroll .pr-dim{color:var(--ink-soft);font-weight:400}
+      /* Basic Salary is read-only in the grid -- set through Bulk-fill Basic
+         Salary instead -- but still a shortcut into that dialog, so it looks
+         clickable rather than looking like a dead end. */
+      #page-payroll .pr-basic-ro{text-align:right;cursor:pointer;border-bottom:1.5px dotted var(--ink-soft)}
+      #page-payroll .pr-basic-ro:hover{background:rgba(217,119,6,.08)}
+      #page-payroll .pr-bad{color:#dc2626;font-weight:700}
+      #page-payroll .pr-hl{color:#b45309;font-weight:700;border-bottom:1.5px dotted #b45309;cursor:help}
+      #page-payroll .pr-flag{display:inline-block;width:15px;height:15px;line-height:15px;text-align:center;font-size:10px;font-weight:800;color:#fff;background:#f59e0b;border-radius:50%;cursor:help;margin-left:4px}
+      #page-payroll .pr-note{font-size:12.5px;color:var(--ink-soft);line-height:1.6}
+      #page-payroll .pr-legend{margin-top:8px;padding-top:8px;border-top:1px dashed var(--dk-line,#e2e8f0)}
+      #page-payroll .pr-warn{font-size:13px;color:var(--ink);background:rgba(234,179,8,.12);border:1px solid rgba(234,179,8,.45);border-left-width:4px;border-radius:8px;padding:12px 14px}
+      #page-payroll .pr-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:14px;flex-wrap:wrap}
+      @media(max-width:768px){#page-payroll .pr-f,#page-payroll .pr-f input{width:100%}#page-payroll .pr-total{text-align:left}}
+    </style>
+    <div class="pr-bar">
+      <div class="pr-f">
+        <label for="prMonth">Month</label>
+        <input type="month" id="prMonth" onchange="prLoad()">
+      </div>
+      <button class="btn-primary" onclick="prLoad()">Load</button>
+    </div>
+    <div id="prResult"></div>
+  </div>
+
+  <!-- ══════════════════════════════════════
+       ATTENDANCE REGISTER — SALARY_VIEWER_IDS only (public/js/attendance-register.js).
+  ══════════════════════════════════════ -->
+  <div id="page-attendance-register" class="page">
+    <style>
+      #page-attendance-register .ar-bar{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px}
+      #page-attendance-register .ar-f{display:flex;flex-direction:column;gap:4px}
+      #page-attendance-register .ar-f label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft)}
+      #page-attendance-register .ar-f input{padding:10px 12px;font-size:14px;border:1.5px solid var(--dk-line,#e2e8f0);border-radius:8px;background:var(--dk-card,#fff);color:var(--ink)}
+      #page-attendance-register .ar-head{font-size:13.5px;color:var(--ink);margin-bottom:10px}
+      #page-attendance-register .ar-filters{margin-bottom:10px}
+      #page-attendance-register .ar-search{padding:8px 11px;font-size:13px;border:1.5px solid var(--dk-line,#e2e8f0);border-radius:8px;background:var(--dk-card,#fff);color:var(--ink);min-width:260px}
+      #page-attendance-register .ar-scroll{overflow:auto;max-height:calc(100vh - 310px);min-height:320px;border:1px solid var(--dk-line,#e2e8f0);border-radius:12px;background:var(--dk-card,#fff)}
+      #page-attendance-register .ar-tbl{width:100%;border-collapse:collapse;font-size:12px}
+      #page-attendance-register .ar-tbl th{position:sticky;top:0;z-index:1;background:var(--dk-card-2,#f8fafc);text-align:center;font-size:10.5px;color:var(--ink-soft);font-weight:700;padding:5px 4px;border-bottom:1.5px solid var(--dk-line,#e2e8f0);white-space:nowrap}
+      #page-attendance-register .ar-tbl thead tr:first-child th{top:0}
+      #page-attendance-register .ar-tbl thead tr:nth-child(2) th{top:24px}
+      #page-attendance-register .ar-name-h{position:sticky;left:0;top:0;z-index:3;text-align:left!important;background:var(--dk-card-2,#f8fafc)}
+      #page-attendance-register .ar-tbl td{padding:4px;text-align:center;border-bottom:1px solid var(--dk-line,#f1f5f9);white-space:nowrap;font-weight:600;position:relative}
+      #page-attendance-register .ar-tbl tbody tr:hover{background:var(--dk-card-2,#f8fafc)}
+      #page-attendance-register .ar-name{position:sticky;left:0;z-index:2;background:var(--dk-card,#fff);text-align:left!important;font-weight:600;white-space:nowrap;padding:4px 10px}
+      #page-attendance-register .ar-tbl tbody tr:hover .ar-name{background:var(--dk-card-2,#f8fafc)}
+      #page-attendance-register .ar-dept{display:block;font-size:10.5px;font-weight:400;color:var(--ink-soft)}
+      #page-attendance-register .ar-weekend{background:rgba(100,116,139,.08)}
+      #page-attendance-register .ar-wd{font-weight:400;color:var(--ink-soft)}
+      #page-attendance-register .ar-p{color:var(--ink-soft);font-weight:400}
+      #page-attendance-register .ar-pl{color:#16a34a;background:rgba(22,163,74,.08)}
+      #page-attendance-register .ar-a{color:#dc2626;background:rgba(220,38,38,.1)}
+      #page-attendance-register .ar-hl{color:#b45309;background:rgba(180,83,9,.1)}
+      #page-attendance-register .ar-pwfh{color:#0369a1;background:rgba(3,105,161,.08)}
+      #page-attendance-register .ar-wfh{color:#1d4ed8;background:rgba(29,78,216,.12)}
+      #page-attendance-register .ar-wo{color:var(--ink-soft);background:rgba(100,116,139,.12)}
+      #page-attendance-register .ar-h{color:#7e22ce;background:rgba(126,34,206,.1)}
+      #page-attendance-register .ar-cw-dot{display:inline-block;width:5px;height:5px;border-radius:50%;background:#f59e0b;position:absolute;top:2px;right:2px}
+      @media(max-width:768px){#page-attendance-register .ar-f,#page-attendance-register .ar-search{width:100%}}
+    </style>
+    <div class="ar-bar">
+      <div class="ar-f">
+        <label for="arMonth">Month</label>
+        <input type="month" id="arMonth" onchange="arLoad()">
+      </div>
+      <button class="btn-primary" onclick="arLoad()">Load</button>
+    </div>
+    <div id="arResult"></div>
+  </div>
+
+  <!-- ══════════════════════════════════════
        COMPOSE EMAIL — admin only (public/js/compose-mail.js)
   ══════════════════════════════════════ -->
   <div id="page-composemail" class="page">
@@ -1831,6 +2172,7 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
         <div style="font-size:12px;color:#64748b">Sent from the app's mailbox<span id="ceFromAs" hidden> as <b id="ceFromName"></b></span>; replies come to your own email.</div>
         <div style="display:flex;gap:10px">
           <button class="btn btn-outline" onclick="ceClear()">Clear</button>
+          <button class="btn btn-outline" onclick="ceSendEach()" title="One email per person, each with their own figures and only their own name on it">Send individually</button>
           <button class="btn btn-primary" id="ceSendBtn" onclick="ceSend()">Send</button>
         </div>
       </div>
@@ -3852,30 +4194,38 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
 
 <script src="/js/themes/decor-core.js?v=20261027c"></script>
 <script src="/js/themes/picker.js?v=20261107b"></script>
-<script src="/js/core.js?v=20261113a"></script>
+<script src="/js/pwa.js?v=20261205a"></script>
 <script src="/js/version-check.js?v=20261212a"></script>
-<script src="/js/access.js?v=20261107b"></script>
+<script src="/js/core.js?v=20261205a"></script>
+<script src="/js/access.js?v=20261212a"></script>
 <script src="/js/inventory.js?v=20261121c"></script>
 <script src="/js/hrm.js?v=20261113a"></script>
-<script src="/js/react-bridge.js?v=20261119b"></script>
+<script src="/js/react-bridge.js?v=20261212a"></script>
 <script src="/js/dashboard.js?v=20261121a"></script>
 <script src="/js/amber-ui.js?v=20261107a"></script>
 <script src="/js/sidebar-search.js?v=20261117a"></script>
-<script src="/js/tasks.js?v=20261117a"></script>
+<script src="/js/tasks.js?v=20261212a"></script>
 <script src="/js/tasks-report.js?v=20261107b"></script>
-<script src="/js/users.js?v=20261123c"></script>
+<script src="/js/users.js?v=20261124b"></script>
 <script src="/js/helpers.js?v=20261117a"></script>
 <script src="/js/fms.js?v=20261109a"></script>
-<script src="/js/daily.js?v=20261123a"></script>
+<script src="/js/daily.js?v=20261211c"></script>
 <script src="/js/clients.js?v=20261121a"></script>
-<script src="/js/reports.js?v=20261121a"></script>
-<script src="/js/leaves.js?v=20261123b"></script>
-<script src="/js/leave-policy.js?v=20261109b"></script>
-<script src="/js/compose-mail.js?v=20261101b"></script>
+<script src="/js/reports.js?v=20261210a"></script>
+<script src="/js/leaves.js?v=20261130a"></script>
+<script src="/js/leave-policy.js?v=20261130a"></script>
+<script src="/js/compose-mail.js?v=20261205a"></script>
 <script src="/js/emk-creds.js?v=20261109a"></script>
+<!-- The salary slip lives outside the pages: printing hides every direct
+     child of <body> except this one. Filled by salPrintSlip(). -->
+<div id="salSlip" aria-hidden="true"></div>
+<script src="/js/salary.js?v=20261208b"></script>
+<script src="/js/salary-slip.js?v=20261208a"></script>
+<script src="/js/payroll.js?v=20261208a"></script>
+<script src="/js/attendance-register.js?v=20261209a"></script>
 <script src="/js/portal.js?v=20261121a"></script>
 <script src="/js/payments.js?v=20261121a"></script>
-<script src="/js/mdo.js?v=20261123b"></script>
+<script src="/js/mdo.js?v=20261201b"></script>
 <!-- ⚠️ notify.js MUST load before meetings.js. meetings.js ends by calling
      init(), and init() calls ntMaybeOpen() — loading it later leaves that
      name undefined, and init()'s own catch turns the ReferenceError into a
@@ -3923,9 +4273,15 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
     function follow(){ cancelAnimationFrame(followId); const step = () => { if (!wrap.classList.contains('open')) return; position(); followId = requestAnimationFrame(step); }; followId = requestAnimationFrame(step); }
     function position(){
       const r = input.getBoundingClientRect();
-      panel.style.left = r.left + 'px';
+      // At least as wide as its box, wider when an option needs it (on a phone a
+      // narrow box cut "Business Automation" to "Business ..."), never off screen;
+      // past that width an option wraps (overlays.css .ss-opt).
+      const room = window.innerWidth - 16;
+      panel.style.width = 'max-content';
+      panel.style.minWidth = Math.min(r.width, room) + 'px';
+      panel.style.maxWidth = Math.min(room, Math.max(r.width, 360)) + 'px';
+      panel.style.left = Math.max(8, Math.min(r.left, window.innerWidth - panel.offsetWidth - 8)) + 'px';
       panel.style.top = (r.bottom + 4) + 'px';
-      panel.style.width = r.width + 'px';
       panel.style.maxHeight = Math.max(120, Math.min(260, window.innerHeight - r.bottom - 12)) + 'px';
     }
     let filtered = [], active = -1;
@@ -4091,6 +4447,8 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
 <!-- CC Drive Upload — Rename File Modal -->
 <!-- data-react: the file-name pop-up is React (frontend/src/pages/CcRename.jsx), asked by _ccAskFilename; #ccRenameOverlay below is the fallback. -->
 <div id="ccRenameRoot" data-react="1" data-react-quiet="1"></div>
+<!-- "Recently deleted" statements, with Undo (frontend/src/pages/CcDeleted.jsx), opened by ccOpenDeleted. React only: there is no fallback, and the button that opens it is hidden without React. -->
+<div id="ccDeletedRoot" data-react="1" data-react-quiet="1"></div>
 <div id="ccRenameOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1100;align-items:center;justify-content:center">
   <div style="background:#fff;border-radius:16px;padding:28px 28px 22px;width:min(460px,94vw);box-shadow:0 16px 48px rgba(0,0,0,.22)">
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:18px">

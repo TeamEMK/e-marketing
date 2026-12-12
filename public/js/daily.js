@@ -460,6 +460,24 @@ function dtPad(n){ return n<10 ? '0'+n : n; }
 function dtFormatDate(d){ return `${d.getFullYear()}-${dtPad(d.getMonth()+1)}-${dtPad(d.getDate())}`; }
 function dtFormatDDMMYYYY(d){ return `${dtPad(d.getDate())}/${dtPad(d.getMonth()+1)}/${d.getFullYear()}`; }
 
+// "Today" for the entry-date dropdown, in IST -- not the device's own
+// timezone. getTodayOffIST() on the server (and the 8 PM reminder that reads
+// daily_tasks by entry_date) both work out "today" from server-UTC-time+5.5h,
+// completely independent of anyone's device. Building the dropdown from a
+// plain `new Date()` instead reads the BROWSER's local calendar date, which
+// silently disagrees with the server's IST date whenever a device's system
+// timezone is not IST (or briefly, near midnight IST, even for a correctly
+// set device if clocks drift) -- someone can genuinely submit "Today" and
+// still be read as the wrong date, so they show up on the 8 PM "not filled"
+// list despite having filled it. Reported three times by different people.
+// Returns a Date built from IST's Y/M/D so the LOCAL getters that
+// dtFormatDate/dtFormatDDMMYYYY already use read back the right calendar day
+// regardless of the device's own timezone.
+function dtIstDate(offsetDays = 0) {
+  const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  return new Date(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + offsetDays);
+}
+
 // The form (header, date, rows, total, proof files, submit) is React since
 // 2026-11-03 (frontend/src/pages/DtForm.jsx, in #dtFormRoot[data-react]).
 // loadDailyForm hands it the clients and departments; it calls back into the
@@ -532,12 +550,12 @@ async function loadDailyForm(){
   DT_MODE = 'daily';
   dtApplyModeChrome();
 
-  // Date dropdown — today + yesterday only
+  // Date dropdown — today + yesterday only, in IST (see dtIstDate), not
+  // whatever calendar date the device's own timezone happens to read.
   const sel = document.getElementById('dtEntryDate');
   sel.innerHTML = '';
-  const today = new Date();
   for (let i = 0; i < 2; i++){
-    const d = new Date(today); d.setDate(d.getDate() - i);
+    const d = dtIstDate(-i);
     const v = dtFormatDate(d);
     const label = i === 0 ? `Today (${dtFormatDDMMYYYY(d)})` : `Yesterday (${dtFormatDDMMYYYY(d)})`;
     const opt = document.createElement('option');
@@ -575,12 +593,15 @@ async function dtCheckLockAndRender(){
         (hit.status === 'pending' ? ' Delete it from Leave Tracker if you need to change it.' : '');
     }
   } else {
+    let filedAt = '';
     try {
       const r = await api('/api/daily-tasks/status?date=' + date);
       DT_LOCKED = !!r.submitted;
+      filedAt = r.submitted_at || '';
     } catch(e) { DT_LOCKED = false; }
     if (DT_LOCKED) {
-      lockNotice.textContent = '🔒 You have already submitted for this date — entries are now locked.';
+      lockNotice.textContent = '🔒 You have already submitted for this date'
+        + (filedAt ? ` at ${filedAt}` : '') + ' — entries are now locked.';
     }
   }
 
@@ -662,7 +683,7 @@ function dtAddRow(prefill){
   tr.innerHTML = `
     <td><select class="dt-client">${dtClientOptions(prefill?.client)}</select></td>
     <td><select class="dt-dept">${dtDeptOptions(dept)}</select></td>
-    <td><textarea class="dt-desc" placeholder="What did you do?">${dtEscape(prefill?.desc||'')}</textarea></td>
+    <td><textarea class="dt-desc" placeholder="What did you do?" spellcheck="true" lang="en">${dtEscape(prefill?.desc||'')}</textarea></td>
     <td><input type="number" min="1" class="dt-time" value="${prefill?.time||''}" placeholder="0" oninput="dtRecalcTotal()"/></td>
     <td><button class="dt-row-btn dt-btn-dup" onclick="dtDupRow(this)">Dup</button></td>
     <td><button class="dt-row-btn dt-btn-del" onclick="dtDelRow(this)">Del</button></td>
@@ -703,14 +724,21 @@ function dtRecalcTotal(){
 // Reads + validates the row table. Returns null (after toasting) if anything
 // is missing, so both submit paths share one set of rules.
 function dtReadRows(){
+  const entryDate = document.getElementById('dtEntryDate')?.value || null;
   return dtCheckRows([...document.querySelectorAll('#dtRowsBody tr')].map(tr => ({
     client: tr.querySelector('.dt-client').value, dept: tr.querySelector('.dt-dept').value,
     desc: tr.querySelector('.dt-desc').value, time: tr.querySelector('.dt-time').value,
-  })));
+  })), entryDate);
 }
 // The rules on raw rows { client (id), dept, desc, time }, shared with the
-// React form: the rows to send, or null after the toast.
-function dtCheckRows(raw){
+// React form: the rows to send, or null after the toast. entryDate is only
+// for the log call below (the React form has no #dtEntryDate element to read
+// it back from, so each caller passes what it already has) -- this never
+// reaches the server itself, it is the one validation failure that happens
+// entirely in the browser, so without logging it here a "forgot to fill a
+// row" submit attempt would leave no trace at all, same as the ones that
+// never reach the server for other reasons.
+function dtCheckRows(raw, entryDate){
   const out = [];
   for (const row of raw) {
     const clientId = String(row.client || '').trim();
@@ -720,20 +748,56 @@ function dtCheckRows(raw){
     const desc = String(row.desc || '').trim();
     const time = parseInt(row.time) || 0;
     if (!client || !dept || !desc || time <= 0) {
+      dtLogClientEvent(entryDate, 'row_validation_error', 'Each row needs Client, Department, Description and Time (>0)');
       showToast('Each row needs Client, Department, Description and Time (>0)','error');
       return null;
     }
     out.push({ client, clientId: Number(clientId), dept, desc, time });
   }
-  if (!out.length) { showToast('Add at least 1 row','error'); return null; }
+  if (!out.length) {
+    dtLogClientEvent(entryDate, 'row_validation_error', 'Add at least 1 row');
+    showToast('Add at least 1 row','error');
+    return null;
+  }
   return out;
+}
+
+// Best-effort report of a submit attempt that never reached (or never
+// finished reaching) POST /api/daily-tasks -- a client-side exception before
+// the request went out, or the fetch itself throwing. Never awaited by its
+// caller and never throws: a logging failure must not become a second error
+// on top of the real one. sendBeacon is tried first since it survives the
+// page being unloaded right after (someone backgrounding the tab the moment
+// they tap Submit), which a normal fetch does not.
+function dtLogClientEvent(entryDate, stage, message) {
+  try {
+    const body = JSON.stringify({ entry_date: entryDate || null, stage, message: String(message || '').slice(0, 2000) });
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon('/api/daily-tasks/log-client-event', new Blob([body], { type: 'application/json' }));
+    } else {
+      fetch('/api/daily-tasks/log-client-event', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, credentials: 'include', keepalive: true }).catch(() => {});
+    }
+  } catch {}
 }
 
 async function dtSubmit(){
   if (DT_MODE === 'extra') return dtSubmitExtra();
   if (DT_LOCKED) { showToast('Already submitted for this date','error'); return; }
   const date = document.getElementById('dtEntryDate').value;
-  const read = dtReadRows();
+  // Reading the rows off the DOM should never throw, but if it ever does --
+  // an unexpected row shape, a stale reference -- this used to escape as an
+  // unhandled rejection: no toast, the button never even got disabled, and
+  // nothing was submitted. Exactly the "I pressed Submit and nothing seemed
+  // wrong" symptom reported more than once, so it is worth closing even
+  // without proof it is the actual cause here.
+  let read;
+  try {
+    read = dtReadRows();
+  } catch (e) {
+    dtLogClientEvent(date, 'read_rows_exception', e.message);
+    showToast('Submit failed: ' + e.message, 'error');
+    return;
+  }
   if (!read) return;
   const btn = document.querySelector('.dt-btn-submit');
   btn.disabled = true;
@@ -754,12 +818,16 @@ async function dtSubmitSend(date, read, setText){
     client_name: r.client, client_id: r.clientId, department: r.dept, description: r.desc, duration_min: r.time
   }));
   setText('Submitting...');
+  dtLogClientEvent(date, 'attempt_start', `${rows.length} row(s)`);
   try {
     const r = await api('/api/daily-tasks', 'POST', { entry_date: date, rows });
     if (r.error) { showToast(r.error, 'error'); return false; }
-    showToast(`✅ ${r.count} entries submitted! Confirmation sent on email.`);
+    showToast(`✅ ${r.count} entries submitted${r.submitted_at ? ` at ${r.submitted_at}` : ''}! Confirmation sent on email.`);
     return true;
   } catch(e) {
+    // The route itself already logs every outcome it can see; this is for
+    // the one case it cannot -- the request never got a response at all.
+    dtLogClientEvent(date, 'fetch_error', e.message);
     showToast('Submit failed: ' + e.message, 'error');
     return false;
   }
@@ -819,6 +887,11 @@ async function dtSubmitExtraSend(date, read, setText){
   const entries = read.map(r => ({
     client: r.client, client_id: r.clientId, department: r.dept, description: r.desc, minutes: r.time
   }));
+  // Checked before the upload: an unsigned person would otherwise push their
+  // files to Drive and only then be turned away by the server.
+  // Both callers restore the button label in their own finally, so returning
+  // false is enough -- setting it here would only be overwritten.
+  if (await lpBlockIfUnsigned()) return false;
   setText('Submitting...');
   try {
     let attachments;
@@ -936,11 +1009,15 @@ async function dtLoadHistory(){
     for (const date of Object.keys(byDate)) {
       const items = byDate[date];
       const total = items.reduce((a,b) => a + (b.duration_min||0), 0);
+      // Newest id first, so the last row is the earliest of the day -- the same
+      // moment the lock notice reports as the filing time.
+      const filedAt = items[items.length - 1].filed_at;
       html += `<div class="dt-history-day">
         <div class="dt-history-date">
           <span>📅 ${dtEscape(fmtDate(date) || date)}</span>
           <span class="dt-history-meta">${items.length} task${items.length>1?'s':''}</span>
           <span class="dt-history-meta">${total} min total</span>
+          ${filedAt ? `<span class="dt-history-meta">filled at ${dtEscape(filedAt)}</span>` : ''}
         </div>`;
       for (const it of items) {
         html += `<div class="dt-history-row">

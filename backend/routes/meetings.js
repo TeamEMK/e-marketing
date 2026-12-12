@@ -210,9 +210,15 @@ app.post('/api/meetings', requireAuth, async (req, res) => {
     // A meeting whose start has already passed is a record, not news: no email.
     const started = meetingStarted(meeting_date, start_time);
     if (!finalLink && wantLink) {
+      // The person scheduling it should be its host, so Zoom is given their
+      // own address. Matching is by email, so it only works while their ERP
+      // address is the one they use on Zoom; when it is not, the helper falls
+      // back to the app's own account rather than failing.
+      const [[organizer]] = await db.query('SELECT email FROM users WHERE id=? LIMIT 1', [organizerId]);
       zoom = await createZoomMeetingLink({
         title, agenda, dateStr: meeting_date, startTime: start_time, endTime: end_time,
         recurring: occurrenceDates.length > 1,
+        hostEmail: (organizer && organizer.email) || null,
       });
       if (zoom) finalLink = zoom.join_url;
     }

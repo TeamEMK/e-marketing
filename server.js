@@ -748,6 +748,43 @@ const _startupMigrationsPromise = (async () => {
     INDEX idx_date (punch_date)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
 
+  // ── Biometric sync (Mantra PayTime on the office PC) ──────────
+  // The machine's punches live in the SAME table as the phone's, which is what
+  // `source = 'device'` was reserved for: the month-end report then reads one
+  // timeline per person instead of stitching two together.
+  await sa(`ALTER TABLE attendance_punches ADD COLUMN emp_code INT DEFAULT NULL AFTER user_id`);
+  await sa(`ALTER TABLE attendance_punches ADD COLUMN device_code INT DEFAULT NULL AFTER device_label`);
+  await sa(`ALTER TABLE attendance_punches ADD COLUMN synced_at TIMESTAMP NULL DEFAULT NULL AFTER created_at`);
+  // user_id becomes nullable so a punch whose EmpCode is not mapped to an app
+  // user YET is still stored. Dropping it instead would lose punches during the
+  // backfill, when the 40 mappings are not all in place — and a punch that was
+  // never recorded cannot be recovered from the office PC a month later.
+  // Checked before changing it: every read of this table filters on a real
+  // user_id (`nextDirection`, /api/attendance/today) or joins on credential_id
+  // (admin devices), and NULL matches neither, so no existing query changes.
+  await sa(`ALTER TABLE attendance_punches MODIFY user_id INT DEFAULT NULL`);
+  // The sync's whole duplicate defence: (EmpCode, In_Out_Time, Mode) is the
+  // punch's identity in PayTime. Phone and manual rows keep emp_code NULL, and
+  // MySQL allows any number of NULLs in a unique index, so they are untouched
+  // by this key — two phone punches in the same second stay legal.
+  await sa(`ALTER TABLE attendance_punches ADD UNIQUE KEY uk_device_punch (emp_code, punch_at, direction)`);
+  await sa(`ALTER TABLE attendance_punches ADD INDEX idx_emp_code (emp_code)`);
+
+  // One row per biometric EmpCode. A separate table rather than a column on
+  // `users` because the same person can pick up a second EmpCode (re-enrolled
+  // finger, replaced device), and because an unmapped code has to be visible
+  // to an admin before it has any app user at all.
+  await sa(`CREATE TABLE IF NOT EXISTS biometric_employees (
+    emp_code INT NOT NULL PRIMARY KEY,
+    emp_id VARCHAR(50) DEFAULT '',
+    emp_name VARCHAR(255) DEFAULT '',
+    user_id INT DEFAULT NULL,
+    active TINYINT(1) NOT NULL DEFAULT 1,
+    first_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    last_seen TIMESTAMP NULL DEFAULT NULL,
+    INDEX idx_user (user_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+
   // ── Column additions (safe ALTERs from previous versions) ─────
   await sa(`ALTER TABLE fms_sheets ADD COLUMN fms_name VARCHAR(255) DEFAULT '' AFTER id`);
   await sa(`ALTER TABLE fms_steps ADD COLUMN show_cols TEXT AFTER extra_col`);
@@ -807,6 +844,24 @@ const _startupMigrationsPromise = (async () => {
   // is bounded by created_at for exactly that reason — see /api/tasks/unseen.
   await sa(`ALTER TABLE delegation_tasks ADD COLUMN seen_at DATETIME DEFAULT NULL AFTER created_at`);
   await sa(`ALTER TABLE delegation_tasks ADD INDEX idx_unseen (assigned_to, seen_at)`);
+  // A task whose client has called the work off. It cannot be marked completed
+  // -- it was never done -- and it cannot be deleted, because the record has to
+  // stay. 'hold' is a fourth status rather than a flag so that every query
+  // testing status has to account for it instead of silently counting it as
+  // pending, which is what dragged the doer's score down.
+  //
+  // Held work is left out of the performance score completely: out of pending,
+  // out of overdue, AND out of the total. Leaving it in the total would make
+  // the score rise as more work is parked, which is the opposite of fair.
+  //
+  // A hold has no end date by design. Coming off hold means setting a new due
+  // date, which is the existing Revise path.
+  await sa(`ALTER TABLE delegation_tasks MODIFY COLUMN status ENUM('pending','completed','revised','hold') DEFAULT 'pending'`);
+  // Who parked it, when, and why -- kept on the task itself so the record reads
+  // without joining the approval row it came from.
+  await sa(`ALTER TABLE delegation_tasks ADD COLUMN held_by INT DEFAULT NULL AFTER completed_at`);
+  await sa(`ALTER TABLE delegation_tasks ADD COLUMN held_at DATETIME DEFAULT NULL AFTER held_by`);
+  await sa(`ALTER TABLE delegation_tasks ADD COLUMN hold_reason TEXT DEFAULT NULL AFTER held_at`);
   // Sub-tasks — follow-up asks nested under a delegation task (e.g. client says
   // "make a dashboard" then later "change its color") instead of a brand-new task.
   await sa(`CREATE TABLE IF NOT EXISTS task_subtasks (
@@ -2302,6 +2357,13 @@ app.get('/api/me', requireAuth, async (req, res) => {
       // EMK Credentials page: for the people on the list, also when an admin
       // opens one of their dashboards with the Dashboard switcher (view as).
       rows[0].canSeeEmkCredentials = BA_CREDENTIALS_VIEWER_IDS.includes(Number(req.session.userId));
+      // The Salary Calculator / Payroll Register / Attendance Register pages.
+      // Deliberately NOT extended to an admin who is "viewing as" one of
+      // these people, unlike the line above: that would hand everyone's pay
+      // to anyone who can use the Dashboard switcher. The route behind each
+      // page makes the same check (canSeeSalary), so this only hides a page
+      // that would refuse to load anyway.
+      rows[0].canSeeSalary = await canSeeSalary(req.session);
     } catch (e) {
       rows[0].canApprovePayments = false;
       rows[0].canReviewMdoTasks  = false; rows[0].canViewCreditCards = false;
@@ -2310,6 +2372,7 @@ app.get('/api/me', requireAuth, async (req, res) => {
       rows[0].canViewBillingName = false;
       rows[0].canManageInvoices  = false;
       rows[0].canSeeEmkCredentials = false;
+      rows[0].canSeeSalary = false;
     }
     try {
       const [[pd]] = await db.query('SELECT cm_priority_dept FROM users WHERE id=?', [req.session.userId]);
@@ -2602,6 +2665,7 @@ require('./backend/routes/tasks')(app, {
   canSeeTask,
   ensureTransferredFromCols,
   transferredFromSql,
+  resolveHoldApprover,
 });
 
 // ── Sub-tasks: follow-up asks nested under a delegation task (e.g. client says
@@ -2714,6 +2778,15 @@ app.put('/api/approvals/:id', requireAuth, async (req, res) => {
           await db.query(`UPDATE ${table} SET status='pending',waiting_approval=0,due_date=? WHERE id=?`, [appr.new_date_fmt, appr.task_id]);
         } else if (appr.action_type === 'revised') {
           await db.query(`UPDATE ${table} SET status='pending',waiting_approval=0 WHERE id=?`, [appr.task_id]);
+        } else if (appr.action_type === 'hold') {
+          // Hold approved → park the task and stamp who asked, when, and why.
+          // held_by is the REQUESTER, not the approver: the record is meant to
+          // say who wanted the work stopped. The reason is read from `appr`,
+          // which was loaded before the claim UPDATE above overwrote note with
+          // the approver's own.
+          await db.query(
+            `UPDATE delegation_tasks SET status='hold',waiting_approval=0,held_by=?,held_at=NOW(),hold_reason=? WHERE id=?`,
+            [appr.requested_by, appr.note || '', appr.task_id]);
         } else if (appr.task_type === 'delegation') {
           // Stamp completed_at here too — approving a completion is the moment
           // the task actually closes.
@@ -2824,12 +2897,16 @@ app.get('/api/mis', requireAuth, requireMisViewer, async (req, res) => {
       deptParams = [start, end, dept];
     }
 
+    // Held tasks are excluded in SQL, not here — they leave `total` as well as
+    // `pending` and `overdue`. Dropping them from `pending` alone would make
+    // the score RISE as more work is parked, which is the opposite of fair:
+    // the client called the work off, so it is neither credit nor a debt.
     const calc = rows => rows.map(r => {
       const total=parseInt(r.total)||0, pending=parseInt(r.pending)||0, overdue=parseInt(r.overdue)||0, revised=parseInt(r.revised)||0;
       let score = total > 0 ? Math.max(-100, Math.round((0-(pending/total)*100-(overdue/total)*50-(revised/total)*25)*10)/10) : 0;
       return { ...r, delayed: overdue, score };
     });
-    const [delRows] = await db.query(`SELECT u.id AS userId,u.name,COUNT(*) AS total,SUM(CASE WHEN t.status='pending' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN t.status='completed' THEN 1 ELSE 0 END) AS completed,SUM(CASE WHEN t.status='revised' THEN 1 ELSE 0 END) AS revised,SUM(CASE WHEN t.status='pending' AND t.due_date<CURDATE() THEN 1 ELSE 0 END) AS overdue FROM delegation_tasks t JOIN users u ON t.assigned_to=u.id WHERE t.due_date BETWEEN ? AND ? AND u.role <> 'client' AND u.client_id IS NULL ${deptFilter} GROUP BY u.id,u.name ORDER BY u.name`, deptParams);
+    const [delRows] = await db.query(`SELECT u.id AS userId,u.name,COUNT(*) AS total,SUM(CASE WHEN t.status='pending' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN t.status='completed' THEN 1 ELSE 0 END) AS completed,SUM(CASE WHEN t.status='revised' THEN 1 ELSE 0 END) AS revised,SUM(CASE WHEN t.status='pending' AND t.due_date<CURDATE() THEN 1 ELSE 0 END) AS overdue FROM delegation_tasks t JOIN users u ON t.assigned_to=u.id WHERE t.due_date BETWEEN ? AND ? AND u.role <> 'client' AND u.client_id IS NULL AND t.status<>'hold' ${deptFilter} GROUP BY u.id,u.name ORDER BY u.name`, deptParams);
     const [chlRows] = await db.query(`SELECT u.id AS userId,u.name,COUNT(*) AS total,SUM(CASE WHEN t.status='pending' THEN 1 ELSE 0 END) AS pending,SUM(CASE WHEN t.status='completed' THEN 1 ELSE 0 END) AS completed,0 AS revised,SUM(CASE WHEN t.status='pending' AND t.due_date<CURDATE() THEN 1 ELSE 0 END) AS overdue FROM checklist_tasks t JOIN users u ON t.assigned_to=u.id WHERE t.due_date BETWEEN ? AND ? AND u.role <> 'client' AND u.client_id IS NULL ${deptFilter} GROUP BY u.id,u.name ORDER BY u.name`, deptParams);
     // Weekly planned vs actual next to each row: the same per-week figures
     // Employee 360 shows, averaged over every week the range touches, so a
@@ -3250,7 +3327,8 @@ async function computeMisAll(start, end, dept, { images = true } = {}) {
         SUM(CASE WHEN t.status='revised' THEN 1 ELSE 0 END) AS revised,
         SUM(CASE WHEN t.status='pending' AND t.due_date<CURDATE() THEN 1 ELSE 0 END) AS overdue
        FROM delegation_tasks t JOIN users u ON t.assigned_to=u.id
-       WHERE t.due_date BETWEEN ? AND ? AND u.role <> 'client' AND u.client_id IS NULL ${deptFilter}
+       WHERE t.due_date BETWEEN ? AND ? AND u.role <> 'client' AND u.client_id IS NULL
+         AND t.status<>'hold' ${deptFilter}
        GROUP BY u.id, u.name, u.department ORDER BY u.name`, deptParams);
 
     const [chlRows] = await db.query(
@@ -3817,7 +3895,7 @@ app.post('/api/users', requireAuth, requireAdmin, async (req, res) => {
   try {
     // `position` is not a users column — it is sent by the Add User form for the
     // team welcome announcement below and nothing else.
-    const { name, email, notification_email, password, role, user_role, phone, department, position, week_off, extra_off, exclude_from_reminder, extra_access, birthday, joining_date } = req.body;
+    const { name, email, notification_email, password, role, user_role, phone, department, position, announce, week_off, extra_off, exclude_from_reminder, extra_access, birthday, joining_date } = req.body;
     if (!name || !email || !password) return res.status(400).json({ error: 'All fields required' });
     const [ex] = await db.query('SELECT id FROM users WHERE email=?', [email]);
     if (ex[0]) return res.status(400).json({ error: 'Email already exists' });
@@ -3841,7 +3919,14 @@ app.post('/api/users', requireAuth, requireAdmin, async (req, res) => {
     const _jaFirst = joinedAs.split(/\s+/)[0] || '';
     const joinedArticle = (/^[A-Z]{2,}$/.test(_jaFirst) ? /^[AEFHILMNORSX]/.test(_jaFirst) : /^[aeiouAEIOU]/.test(_jaFirst)) ? 'an' : 'a';
     const welcomeMsg = `Hello Team,\nPlease join me in welcoming ${name} our new team member who has joined us as ${joinedArticle} ${joinedAs}.\nWe are excited to have them on board and look forward to working together.\nWelcome to the team, ${name}! 🌸`;
-    sendWhatsAppRaw('919602694444-1618492040@g.us', welcomeMsg).catch(e => console.error('WA team welcome err:', e.message));
+    // The Add User form carries an "Announce to the team group" switch, on by
+    // default and reset to on every time the form opens, so turning it off
+    // applies to that one person only. Only `false` suppresses the message:
+    // every other caller (bulk import, scripts, an older form) sends no
+    // `announce` at all and keeps the old behaviour.
+    if (announce !== false) {
+      sendWhatsAppRaw('919602694444-1618492040@g.us', welcomeMsg).catch(e => console.error('WA team welcome err:', e.message));
+    }
     // Append new user to Google Sheet
     const SHEET_ID = '1k8GTp731LMNE6E1_FwNO8yvGJu7ogo-4PX6c7JP4emM';
     const fmtDate = d => { if (!d) return ''; const [y,m,dd] = d.split('-'); return `${dd}/${m}/${y}`; };
@@ -4034,6 +4119,36 @@ app.post('/api/users/:id/deactivate', requireAuth, requireAdmin, async (req, res
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// GET /api/users/deactivated — the people Deactivate removed, so the Users page
+// can list them below the active ones with an Activate button instead of
+// leaving them to be found in Logs. Deactivate archives the row and deletes it
+// (see /api/users/:id/deactivate), so the only record of them is the archive.
+// Activate is the ordinary restore: POST /api/deleted-records/:id/restore.
+// Only display fields are sent — record_data also holds the password hash.
+app.get('/api/users/deactivated', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const [rows] = await db.query(
+      `SELECT id, record_id, record_data, deleted_by_name, delete_reason,
+              DATE_FORMAT(deleted_at, '%d %b %Y') AS deleted_on
+         FROM deleted_records
+        WHERE source_table='users' AND restored_at IS NULL
+        ORDER BY deleted_at DESC, id DESC
+        LIMIT 200`);
+    const out = [];
+    for (const r of rows) {
+      let d = {};
+      try { d = JSON.parse(r.record_data) || {}; } catch (e) { continue; }
+      out.push({
+        archive_id: r.id, id: r.record_id,
+        name: d.name || '', email: d.email || '', phone: d.phone || '',
+        department: d.department || '', role: d.role || 'user', user_role: d.user_role || '',
+        deleted_on: r.deleted_on, deleted_by_name: r.deleted_by_name || '', reason: r.delete_reason || '',
+      });
+    }
+    res.json(out);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // ── Pending tasks of removed accounts (Users → 🧹) ───────────────────────
 // Tasks whose doer's account is gone — deleted before the delete archive kept
 // names, so the lists can only say "— deleted user —". GET lists them by the
@@ -4140,12 +4255,12 @@ app.post('/api/users/bulk', requireAuth, requireAdmin, async (req, res) => {
 });
 
 // Per-user permission overrides
-const VALID_UP_PAGES   = new Set(['dashboard','alltasks','approvals','mis','race','fms','fms-tasks','daily','clients','compliance','dailyreports','leaves','meetings','inventory','hrm','users','dms','paymentreq','feedback','creditcards','logs','leads','enquiry']);
+const VALID_UP_PAGES   = new Set(['dashboard','alltasks','approvals','mis','race','fms','fms-tasks','daily','clients','compliance','dailyreports','leaves','meetings','inventory','hrm','users','dms','paymentreq','feedback','creditcards','logs','leads','enquiry','salary']);
 // The edit_<page> keys carry the Access Control panel's "Editor" level for
 // features that have no individually gated buttons. They are stored now so the
 // choice survives; a page starts honouring it as soon as its controls are
 // wired to canDo('edit_<page>'). Keep this in sync with PERM_TREE in app.html.
-const VALID_UP_ACTIONS = new Set(['billing_name','crm_clients','add_clients','cc_view','cc_edit','cc_admin','edit_enquiry','admin_enquiry','edit_task','delete_task','create_task','create_checklist','approve_revision','bulk_approve','transfer_task','reopen_task','delete_leave','set_plan','hrm_schedule','hrm_update_status',
+const VALID_UP_ACTIONS = new Set(['billing_name','crm_clients','add_clients','cc_view','cc_edit','cc_admin','salary_view','edit_enquiry','admin_enquiry','edit_task','delete_task','create_task','create_checklist','approve_revision','bulk_approve','transfer_task','reopen_task','delete_leave','set_plan','hrm_schedule','hrm_update_status',
   'edit_dashboard','edit_mis','edit_race','edit_fms','edit_fms_tasks','edit_clients','edit_compliance','edit_dailyreports','edit_meetings','edit_inventory','edit_dms','edit_paymentreq','edit_feedback','edit_users','edit_creditcards','edit_logs',
   // Unlike most edit_<page> keys this one is genuinely enforced: every write
   // route in routes/leads.js checks it, so View really is read-only there.
@@ -4876,6 +4991,8 @@ async function weeklyPlanVsActual(userIds, mondays, cutoff, istToday) {
   // Bucket each task by the Monday of its due date (WEEKDAY: Mon=0).
   const wkExpr = `DATE_FORMAT(DATE_SUB(due_date, INTERVAL WEEKDAY(due_date) DAY),'%Y-%m-%d')`;
   // Sequential, not Promise.all: production runs close to max_user_connections.
+  // status<>'hold' below applies to both tables; checklist_tasks has no such
+  // status, so it costs nothing there and keeps the two queries identical.
   for (const [table, revisedCol] of [
     ['delegation_tasks', "SUM(CASE WHEN status='revised' THEN 1 ELSE 0 END)"],
     ['checklist_tasks', '0'],
@@ -4886,6 +5003,7 @@ async function weeklyPlanVsActual(userIds, mondays, cutoff, istToday) {
          ${revisedCol} AS revised,
          SUM(CASE WHEN status='pending' AND due_date<? THEN 1 ELSE 0 END) AS overdue
        FROM ${table} WHERE assigned_to IN (${uph}) AND due_date BETWEEN ? AND ?
+         AND status<>'hold'
        GROUP BY uid, wk`, [istToday, ...userIds, rangeStart, scoredEnd]);
     for (const r of rows) {
       const w = out[r.uid] && out[r.uid][r.wk];
@@ -4923,7 +5041,8 @@ async function getMyWeekBundle(userId) {
               SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed,
               SUM(CASE WHEN status='revised'   THEN 1 ELSE 0 END) AS revised,
               SUM(CASE WHEN status='pending' AND due_date < ? THEN 1 ELSE 0 END) AS overdue
-         FROM delegation_tasks WHERE assigned_to=? AND due_date BETWEEN ? AND ?`,
+         FROM delegation_tasks WHERE assigned_to=? AND due_date BETWEEN ? AND ?
+           AND status<>'hold'`,
       [todayStr, userId, start, end]);
     const [chl] = await db.query(
       `SELECT COUNT(*) AS total,
@@ -6067,7 +6186,7 @@ const REMINDER_GROUP_ID = process.env.REMINDER_GROUP_ID || '919602694444-1618492
 const PENDING_SUMMARY_PHONE = process.env.PENDING_SUMMARY_PHONE || '9301878061';
 const EXCLUDED_DEPARTMENTS = ['CXO']; // case-insensitive match
 // The same "report not filled" message, only for one department, goes to that
-// department's own group at 6:30 PM IST (cron /api/cron/ba-daily-reminder).
+// department's own group at 7:00 PM IST (cron /api/cron/ba-daily-reminder).
 // The 8:00 PM message to the management group still lists everyone, this
 // department included.
 const DEPT_REMINDER_DEPARTMENT = process.env.DEPT_REMINDER_DEPARTMENT || 'Business Automation';
@@ -6805,7 +6924,7 @@ app.get('/api/cron/daily-reminder', async (req, res) => {
   }
 });
 
-// 6:30 PM IST: the same reminder for one department, to its own group. Says
+// 7:00 PM IST: the same reminder for one department, to its own group. Says
 // "everyone has filled" when they all have, as the 8:00 PM message does.
 app.get('/api/cron/ba-daily-reminder', async (req, res) => {
   const authHeader = req.headers['authorization'] || '';
@@ -7095,7 +7214,9 @@ async function remindHandlersOfMissingDueDates({ force = false } = {}) {
         -- a date? — stops those immediately, with no data migration, and keeps
         -- the cron honest if anything else ever forgets the flag again.
         AND t.due_date IS NULL
-        AND t.status <> 'completed'
+        -- 'hold' as well as 'completed': a parked task has no date by
+        -- definition and would otherwise be nudged every four hours forever.
+        AND t.status NOT IN ('completed','hold')
         AND (a.role = 'client' OR a.client_id IS NOT NULL)
       ORDER BY t.assigned_to ASC, t.created_at ASC`);
 
@@ -7203,7 +7324,9 @@ async function sendClientPendingDigests({ force = false } = {}) {
        FROM delegation_tasks t
        JOIN users d   ON t.assigned_to = d.id
        JOIN clients c ON t.client_id   = c.id
-      WHERE t.status <> 'completed'
+      -- A held task must not chase the client for anything: they are the ones
+      -- who called the work off.
+      WHERE t.status NOT IN ('completed','hold')
         AND t.client_ask IS NOT NULL AND t.client_ask <> ''
         AND c.whatsapp_group_id IS NOT NULL AND c.whatsapp_group_id <> ''
       ORDER BY c.name ASC, d.name ASC, t.client_ask_by ASC`);
@@ -7344,7 +7467,8 @@ async function sendClientCompletedDigests() {
        JOIN users d            ON t.assigned_to = d.id
        JOIN clients c          ON t.client_id   = c.id
       WHERE s.status = 'completed' AND DATE(s.completed_at) = CURDATE()
-        AND t.status <> 'completed' ${scope}
+        -- Sub-task progress under a PARKED parent is not news for the client.
+        AND t.status NOT IN ('completed','hold') ${scope}
       ORDER BY c.name ASC, d.name ASC, s.completed_at ASC`);
 
   // Bucket both lists by client+handler — that pair is one message.
@@ -8660,6 +8784,10 @@ require('./backend/routes/credit-cards')(app, {
   db,
   requireAuth,
   archiveDeleted,
+  // Undo for a deleted statement. The route module reuses this rather than
+  // writing its own INSERT, so a restore from the Credit Card page and one from
+  // the Logs page put the row back the same way.
+  restoreDeletedRecord,
   canViewCreditCards,
   canEditCreditCards,
   canAdminCreditCards,
@@ -8709,6 +8837,46 @@ const PEOPLE_SETTINGS = {
 // them too; the user asked for that on 2026-10-11.
 //   5  Akhilesh Vyas
 const BA_CREDENTIALS_VIEWER_IDS = [5];
+
+// Who sees the Salary Calculator, Payroll Register and Attendance Register
+// pages (backend/routes/salary.js — one flag for all three). Naman always has
+// it, hardcoded, same rule as the list above and for the same reason:
+// production user ids, never names, and nothing to seed.
+//   41  Naman Gupta
+// (2026-12-12) Anyone ELSE now gets it through Access Control instead of a
+// second hardcoded id — the user explicitly asked for that, to grant it
+// themselves without a code change each time. See canSeeSalary() below and
+// the 'salary' row in PERM_TREE (public/js/access.js).
+const SALARY_VIEWER_IDS = [41];
+
+// grantKey-style check (same shape as ccGrantLevel): the 'salary' page with
+// its 'salary_view' action, stored in users.user_permissions like any other
+// Access Control grant. No Editor/Admin tier — the three pages behind this
+// are either visible or not, there is nothing server-side to write (every
+// typed figure on the Payroll Register stays in the browser's own
+// localStorage, never sent here), so one grantKey is the whole permission.
+async function hasSalaryGrant(userId) {
+  try {
+    const [[row]] = await db.query('SELECT user_permissions FROM users WHERE id=?', [userId]);
+    const up = row && row.user_permissions ? JSON.parse(row.user_permissions) : null;
+    return !!(up && Array.isArray(up.pages) && up.pages.includes('salary') &&
+      Array.isArray(up.actions) && up.actions.includes('salary_view'));
+  } catch { return false; }
+}
+// The single gate every salary/payroll/attendance-register route and the
+// nav-visibility flag in /api/me both go through. Impersonation refuses it
+// outright no matter what, checked first: the Dashboard switcher makes
+// req.session.userId the employee being viewed, and without this an admin
+// could reach anyone's pay through it, role or grant notwithstanding.
+// (2026-12-12) Every admin now gets it too, the user's explicit call — same
+// shape as canViewCreditCards: admin role first, then Naman's hardcoded id,
+// then an Access Control grant for anyone else.
+async function canSeeSalary(session) {
+  if (session.impersonatedBy) return false;
+  if (session.role === 'admin') return true;
+  if (SALARY_VIEWER_IDS.includes(Number(session.userId))) return true;
+  return hasSalaryGrant(session.userId);
+}
 const PR_APPROVER_KEY = 'payment_approver_ids';
 
 // Same idea as PEOPLE_SETTINGS — a fixed set of people stored in app_settings —
@@ -8733,6 +8901,24 @@ const PEOPLE_SETTINGS_BY_ID = {
   // Who may change the festival theme (Users > Theme). Only Naman Gupta; other admins may not.
   theme_admin_ids: [41],
 };
+
+// Simran Gurnani, by PRODUCTION id. Two things fall to her: a task Hold whose
+// doer has no HOD (or IS the HOD), and that same person's work-from-home daily
+// report.
+//
+// In code rather than in PEOPLE_SETTINGS_BY_ID for the reason
+// BA_CREDENTIALS_VIEWER_IDS gives: that seed runs inside the startup migration
+// block, which returns early whenever _DEPLOY_ID matches — and _DEPLOY_ID
+// hashes only the two migration blocks. A deploy that changed this list and
+// nothing else would therefore never write it, and the value would silently
+// never arrive.
+//
+// By id, not by name: `users.name` is free text, so a rename breaks a name
+// match and a new joiner sharing the name inherits it. app_settings is still
+// read first, so the row can be written by hand to change this without a
+// deploy; this list is what applies when it is not.
+//   6  Simran Gurnani
+const FALLBACK_APPROVER_IDS = [6];
 
 async function readIdSetting(key) {
   try {
@@ -9205,11 +9391,16 @@ app.get('/api/departments', requireAuth, async (req, res) => {
 app.get('/api/daily-tasks/status', requireAuth, async (req, res) => {
   try {
     const date = req.query.date || new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().split('T')[0];
-    const [[{ cnt }]] = await db.query(
-      'SELECT COUNT(*) AS cnt FROM daily_tasks WHERE user_id=? AND entry_date=?',
+    // The filing time comes back with the lock, so a reopened page can still
+    // say when the day was filed. Formatted in SQL, like deleted_records:
+    // the pool sets no timezone, so mysql2 would shift a JS Date.
+    const [[{ cnt, submitted_at }]] = await db.query(
+      `SELECT COUNT(*) AS cnt,
+              DATE_FORMAT(MIN(created_at), '%h:%i %p') AS submitted_at
+       FROM daily_tasks WHERE user_id=? AND entry_date=?`,
       [req.session.userId, date]
     );
-    res.json({ submitted: cnt > 0, date });
+    res.json({ submitted: cnt > 0, date, submitted_at: cnt > 0 ? submitted_at : null });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -9219,7 +9410,8 @@ app.get('/api/daily-tasks/mine', requireAuth, async (req, res) => {
     const hasClientId = await ensureDailyClientIdColumn();
     const [rows] = await db.query(
       `SELECT id, DATE_FORMAT(entry_date,'%Y-%m-%d') AS entry_date,
-              client_name, ${hasClientId ? 'client_id,' : ''} department, description, duration_min, created_at
+              client_name, ${hasClientId ? 'client_id,' : ''} department, description, duration_min, created_at,
+              DATE_FORMAT(created_at,'%h:%i %p') AS filed_at
        FROM daily_tasks WHERE user_id=?
        ORDER BY entry_date DESC, id DESC LIMIT 200`,
       [req.session.userId]
@@ -9229,11 +9421,62 @@ app.get('/api/daily-tasks/mine', requireAuth, async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// Daily Task submission log — every attempt, not just the successful ones.
+// Built because "I filled it and it still says I didn't" has been reported
+// by several people and there was nothing to check it against: daily_tasks
+// only ever holds a row that made it all the way to a successful INSERT, so
+// a rejected or never-arrived attempt left no trace at all. This logs every
+// outcome of POST /api/daily-tasks (validation failures with their reason,
+// the already-submitted lock, success, and any server exception), plus
+// whatever the client itself can report about an attempt that never even
+// reached here (see /api/daily-tasks/log-client-event below) — so the next
+// complaint can be looked up by user and date instead of guessed at.
+let _dailyTaskLogTable = null;
+function ensureDailyTaskLogTable() {
+  if (!_dailyTaskLogTable) _dailyTaskLogTable = (async () => {
+    try {
+      await db.query(`CREATE TABLE IF NOT EXISTS daily_task_submit_log (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        entry_date DATE NULL,
+        source ENUM('server','client') NOT NULL DEFAULT 'server',
+        outcome VARCHAR(40) NOT NULL,
+        message TEXT,
+        row_count INT NULL,
+        user_agent VARCHAR(255),
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_user (user_id, created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+      return true;
+    } catch (e) {
+      console.error('daily_task_submit_log:', e.message);
+      _dailyTaskLogTable = null; // try again on the next request
+      return false;
+    }
+  })();
+  return _dailyTaskLogTable;
+}
+// Fire-and-forget: a logging failure must never be the reason a real
+// request fails or slows down, so this is never awaited by its caller and
+// swallows its own errors.
+function logDailyTaskAttempt(req, { entryDate = null, source = 'server', outcome, message = null, rowCount = null }) {
+  (async () => {
+    try {
+      if (!(await ensureDailyTaskLogTable())) return;
+      await db.query(
+        `INSERT INTO daily_task_submit_log (user_id, entry_date, source, outcome, message, row_count, user_agent) VALUES (?,?,?,?,?,?,?)`,
+        [req.session.userId, entryDate, source, outcome, message, rowCount, (req.headers['user-agent'] || '').slice(0, 255)]
+      );
+    } catch (e) { console.error('logDailyTaskAttempt:', e.message); }
+  })();
+}
+
 // Submit daily task — multiple rows in single call
 app.post('/api/daily-tasks', requireAuth, async (req, res) => {
   try {
     const { entry_date, rows } = req.body;
     if (!entry_date || !Array.isArray(rows) || !rows.length) {
+      logDailyTaskAttempt(req, { entryDate: entry_date || null, outcome: 'validation_error', message: 'Date and at least 1 row required', rowCount: Array.isArray(rows) ? rows.length : 0 });
       return res.status(400).json({ error: 'Date and at least 1 row required' });
     }
 
@@ -9250,6 +9493,7 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
     const todayStr = istNow.toISOString().split('T')[0];
     const yesterdayStr = new Date(istNow.getTime() - 24 * 60 * 60 * 1000).toISOString().split('T')[0];
     if (entry_date !== todayStr && entry_date !== yesterdayStr) {
+      logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'bad_date', message: `Only today or yesterday entries are allowed (server IST today=${todayStr}, yesterday=${yesterdayStr})`, rowCount: rows.length });
       return res.status(400).json({ error: 'Only today or yesterday entries are allowed' });
     }
 
@@ -9269,6 +9513,7 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
     for (const r of rows) {
       const clientId = parseInt(r.client_id, 10) || null;
       if (clientId && !clientById.has(clientId)) {
+        logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'validation_error', message: 'A selected client no longer exists', rowCount: rows.length });
         return res.status(400).json({ error: 'A selected client no longer exists. Please pick the client again.' });
       }
       const client = clientId ? String(clientById.get(clientId).name || '').trim() : (r.client_name || '').trim();
@@ -9276,6 +9521,7 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
       const desc = (r.description || '').trim();
       const dur = parseInt(r.duration_min) || 0;
       if (!client || !dept || !desc || dur <= 0) {
+        logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'validation_error', message: 'Each row needs client, department, description, and duration > 0', rowCount: rows.length });
         return res.status(400).json({ error: 'Each row needs client, department, description, and duration > 0' });
       }
       cleanRows.push([req.session.userId, entry_date, client, dept, desc, dur, clientId]);
@@ -9287,6 +9533,7 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
       [req.session.userId, entry_date]
     );
     if (cnt > 0) {
+      logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'already_submitted', message: 'Already submitted for this date', rowCount: rows.length });
       return res.status(400).json({ error: 'You have already submitted for this date. Editing is not allowed.' });
     }
 
@@ -9323,9 +9570,81 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
         <p style="margin-top:14px">— E-Marketing Task Manager</p>
       </div>`;
       sendMail(target.email, `Daily Report Submitted — ${entry_date}`, html).catch(e => console.error('daily report email err:', e.message));
+
+      // On a work-from-home day the same report also goes to the doer's head of
+      // department, so the day is visible to the person it is visible to on any
+      // other day. The doer still gets their own confirmation above; this is a
+      // second mail, not a redirection, and carries no CC.
+      //
+      // isWfhOn counts a PENDING work-from-home request as well as an approved
+      // one, because WFH is routinely filed late and a pending request still
+      // describes where the person was. The consequence to know: a request that
+      // is rejected afterwards will already have sent this.
+      //
+      // Checked against entry_date, not today — the form accepts yesterday too,
+      // and it is that day's whereabouts that matter.
+      try {
+        if (await isWfhOn(req.session.userId, entry_date)) {
+          const boss = await resolveWfhReportRecipient(req.session.userId);
+          if (boss && boss.email !== target.email) {
+            const totalMin = cleanRows.reduce((a, r) => a + (Number(r[5]) || 0), 0);
+            const hrs = Math.floor(totalMin / 60), rem = totalMin % 60;
+            const wfhHtml = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111;line-height:1.6">
+              <p><strong>${esc(target.name || '')}</strong> was on <strong>Work From Home</strong> on <strong>${esc(entry_date)}</strong>
+              and has filed the daily report below — ${cleanRows.length} ${cleanRows.length === 1 ? 'entry' : 'entries'}.</p>
+              ${boss.isFallback ? `<p style="font-size:13px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:8px 10px">
+                Sent to you because this person has no head of department on record.</p>` : ''}
+              <table style="border-collapse:collapse;font-size:13px;margin-top:4px">
+                <thead><tr>
+                  <th style="padding:5px 9px;border:1px solid #e2e8f0;text-align:left;background:#f8fafc">Client</th>
+                  <th style="padding:5px 9px;border:1px solid #e2e8f0;text-align:left;background:#f8fafc">Task</th>
+                  <th style="padding:5px 9px;border:1px solid #e2e8f0;background:#f8fafc">Duration</th>
+                </tr></thead>
+                <tbody>${rowsHtml}</tbody>
+                <tfoot><tr>
+                  <td colspan="2" style="padding:5px 9px;border:1px solid #e2e8f0;text-align:right;font-weight:700;background:#f8fafc">Total</td>
+                  <td style="padding:5px 9px;border:1px solid #e2e8f0;text-align:right;font-weight:700;white-space:nowrap;background:#f8fafc">${totalMin} min${hrs ? ` (${hrs}h ${rem}m)` : ''}</td>
+                </tr></tfoot>
+              </table>
+              <p style="margin-top:14px">— E-Marketing Task Manager</p>
+            </div>`;
+            sendMail(boss.email, `Work From Home — daily report — ${target.name || ''} — ${entry_date}`, wfhHtml)
+              .catch(e => console.error('wfh report email err:', e.message));
+          }
+        }
+      } catch (e) { console.error('wfh report check err:', e.message); }
     }
 
-    res.json({ success: true, count: cleanRows.length });
+    // The filing time, so the page can tell the submitter when it was filed.
+    const [[{ submitted_at }]] = await db.query(
+      `SELECT DATE_FORMAT(MIN(created_at), '%h:%i %p') AS submitted_at
+       FROM daily_tasks WHERE user_id=? AND entry_date=?`,
+      [req.session.userId, entry_date]
+    );
+    logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'success', message: null, rowCount: cleanRows.length });
+    res.json({ success: true, count: cleanRows.length, submitted_at });
+  } catch (err) {
+    logDailyTaskAttempt(req, { entryDate: req.body?.entry_date || null, outcome: 'server_error', message: err.message, rowCount: Array.isArray(req.body?.rows) ? req.body.rows.length : null });
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// A best-effort report from the client for an attempt that never reached
+// (or never finished reaching) the route above -- a fetch that threw before
+// a response came back, or an unexpected client-side exception while
+// building the request. Never blocks or fails loudly: if this insert itself
+// fails, there is nothing useful to tell the caller, who already saw their
+// own error.
+app.post('/api/daily-tasks/log-client-event', requireAuth, async (req, res) => {
+  try {
+    const { entry_date, stage, message } = req.body || {};
+    logDailyTaskAttempt(req, {
+      entryDate: /^\d{4}-\d{2}-\d{2}$/.test(entry_date) ? entry_date : null,
+      source: 'client',
+      outcome: String(stage || 'client_error').slice(0, 40),
+      message: String(message || '').slice(0, 2000),
+    });
+    res.json({ ok: true });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -9958,6 +10277,94 @@ async function resolveLeaveApprover(userId) {
   return adm[0]?.id || null;
 }
 
+// Who decides a Hold request — the doer's own head of department.
+//
+// This is the one approval in this file that does NOT route to the task's
+// assigned_by. Parking a client's work is a management call about the doer's
+// workload and score, not a decision for whoever happened to hand the task
+// over (who, on a client-delegated task, is the client).
+//
+// Reads COALESCE(user_role, role) for the same reason resolveLeaveApprover
+// does: user_role is the org hierarchy, role is app permissions, and an IT
+// employee may be role='admin' while still reporting to a real HOD.
+//
+// A doer who IS the HOD cannot approve their own hold, so that case skips the
+// department lookup entirely and goes straight to the fixed approver — as does
+// a department with no HOD at all.
+async function resolveHoldApprover(userId) {
+  const [[me]] = await db.query(
+    `SELECT id, COALESCE(user_role, role) AS user_role, department
+     FROM users WHERE id=?`, [userId]);
+  if (!me) return null;
+  if (me.department && me.user_role !== 'hod') {
+    const [hods] = await db.query(
+      `SELECT id FROM users
+       WHERE COALESCE(user_role, role)='hod' AND department=? AND id<>? AND role<>'client'
+       ORDER BY id ASC LIMIT 1`, [me.department, me.id]);
+    if (hods[0]) return hods[0].id;
+  }
+  return holdFallbackApprover(me.id);
+}
+
+// The approver a hold falls back to: app_settings.hold_approver_ids if that row
+// has been written by hand, otherwise FALLBACK_APPROVER_IDS from code. By id
+// throughout — a name match breaks on a rename and is inherited by a new joiner
+// with the same name.
+async function holdFallbackApprover(exceptId) {
+  const byId = await usersForSetting('hold_approver_ids', 'id');
+  const pick = byId.find(u => u && u.id !== exceptId);
+  if (pick) return pick.id;
+  const coded = FALLBACK_APPROVER_IDS.find(id => Number(id) !== Number(exceptId));
+  if (!coded) return null;
+  // Confirm the id still belongs to a live non-client account before handing a
+  // request to it.
+  const [rows] = await db.query(
+    `SELECT id FROM users WHERE id=? AND role<>'client' LIMIT 1`, [coded]);
+  return rows[0]?.id || null;
+}
+
+// Who receives a work-from-home day's daily report: the doer's own head of
+// department. Read from COALESCE(user_role, role) for the reason
+// resolveLeaveApprover documents — role is app permissions, user_role is the
+// org chart, and an IT employee may be role='admin' while still reporting to a
+// real HOD.
+//
+// A doer who IS the HOD, or whose department has no HOD, falls to
+// app_settings.wfh_report_fallback_ids if that row exists, else to
+// FALLBACK_APPROVER_IDS in code — by id either way. Returns null when nobody
+// can be named, and the caller then sends nothing rather than mailing this to
+// the wrong person.
+async function resolveWfhReportRecipient(userId) {
+  const [[me]] = await db.query(
+    `SELECT id, COALESCE(user_role, role) AS user_role, department
+     FROM users WHERE id=?`, [userId]);
+  if (!me) return null;
+  if (me.department && me.user_role !== 'hod') {
+    const [hods] = await db.query(
+      `SELECT id FROM users
+       WHERE COALESCE(user_role, role)='hod' AND department=? AND id<>? AND role<>'client'
+       ORDER BY id ASC LIMIT 1`, [me.department, me.id]);
+    if (hods[0]) {
+      const t = await getNotifyTarget(hods[0].id);
+      if (t && t.email) return { ...t, isFallback: false };
+    }
+  }
+  const byId = await usersForSetting('wfh_report_fallback_ids', 'id');
+  const pick = byId.find(u => u && u.id !== me.id);
+  let fallbackId = pick ? pick.id : null;
+  if (!fallbackId) {
+    const coded = FALLBACK_APPROVER_IDS.find(id => Number(id) !== Number(me.id));
+    if (coded) {
+      const [rows] = await db.query(
+        `SELECT id FROM users WHERE id=? AND role<>'client' LIMIT 1`, [coded]);
+      fallbackId = rows[0]?.id || null;
+    }
+  }
+  if (!fallbackId) return null;
+  const t = await getNotifyTarget(fallbackId);
+  return t && t.email ? { ...t, isFallback: true } : null;
+}
+
 // A request's approver is fixed when it is filed. If the requester's department
 // (or org role) is changed while it is still pending, it stayed with the old
 // department's HOD, who no longer manages them, and the new HOD never saw it.
@@ -10484,8 +10891,21 @@ async function ewCheckAttachments(ids, userId) {
   return out;
 }
 
+// Set by the routes/leave-policy.js registration further down the file.
+let leavePolicy = null;
+
+// The Leave & WFH Policy gate. Everything that files a leave row goes through
+// POST /api/leaves — the Leave Tracker form and the Daily Task page's extra
+// working both — so refusing here covers all four types with one check, and
+// covers anyone calling the endpoint directly as well.
+const POLICY_UNSIGNED_MESSAGE =
+  'You have not signed the Leave & WFH Policy yet. Open the Leave Tracker page, read the policy and sign it — then you can apply for leave, work from home or extra working.';
+
 app.post('/api/leaves', requireAuth, async (req, res) => {
   try {
+    if (leavePolicy && !(await leavePolicy.hasSignedPolicy(req.session.userId))) {
+      return res.status(403).json({ error: POLICY_UNSIGNED_MESSAGE, policyUnsigned: true });
+    }
     const { leave_type, dates, reason } = req.body;
     const allowedTypes = ['full_day','half_day','work_from_home','extra_working'];
     if (!allowedTypes.includes(leave_type)) return res.status(400).json({ error: 'Invalid leave type' });
@@ -11836,6 +12256,11 @@ app.get('/api/attendance/devices', requireAuth, async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// Biometric sync (Mantra PayTime on the office PC) + the EmpCode → user
+// mapping it depends on. POST /api/attendance/sync carries no user login: it
+// is authenticated by X-Sync-Key, checked inside the module.
+require('./backend/routes/attendance-sync')(app, { db, requireAuth, requireAdmin });
+
 app.get('/api/holidays', requireAuth, async (req, res) => {
   try {
     const [rows] = await db.query(`
@@ -12048,7 +12473,7 @@ async function zoomAccessToken() {
 // password are for the copied invitation — or null when Zoom is not set up or
 // the call fails; the meeting is still saved, only without a link.
 // recurring: one "no fixed time" Zoom meeting whose link works on every date.
-async function createZoomMeetingLink({ title, agenda, dateStr, startTime, endTime, recurring = false }) {
+async function createZoomMeetingLink({ title, agenda, dateStr, startTime, endTime, recurring = false, hostEmail = null }) {
   if (!zoomConfigured()) return null;
   try {
     const toMin = t => { const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); };
@@ -12060,16 +12485,36 @@ async function createZoomMeetingLink({ title, agenda, dateStr, startTime, endTim
       agenda: String(agenda || '').slice(0, 2000),
       settings: { join_before_host: true, waiting_room: false },
     };
-    const send = async () => fetch(`${ZOOM_API_URL}/users/me/meetings`, {
+    // WHOSE meeting it is. Zoom makes the meeting on whichever user the path
+    // names, and that user is the host -- the one who can start it, admit
+    // people and end it. This used to be "me", the account that owns the
+    // Server-to-Server app, so every meeting belonged to that one person no
+    // matter who scheduled it.
+    //
+    // The app's admin scope (meeting:write:meeting:admin) is what lets it
+    // create on someone else's behalf, and it reaches only users on the SAME
+    // Zoom account. Someone who is not on it -- a new joiner nobody added to
+    // Zoom yet -- falls back to "me" below: a meeting with the wrong host is
+    // still a meeting, a meeting that was never created is not.
+    const send = async who => fetch(`${ZOOM_API_URL}/users/${who}/meetings`, {
       method: 'POST', signal: AbortSignal.timeout(15000),
       headers: { Authorization: `Bearer ${await zoomAccessToken()}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    let r = await send();
-    if (r.status === 401) { _zoomToken = null; r = await send(); }   // token revoked early
+    let who = hostEmail ? encodeURIComponent(hostEmail) : 'me';
+    let r = await send(who);
+    if (r.status === 401) { _zoomToken = null; r = await send(who); }   // token revoked early
+    // 404 is Zoom saying it has no such user; 400 covers the "user does not
+    // belong to this account" shapes. Either way, try the app's own account
+    // rather than leaving the organiser with no link at all.
+    if (hostEmail && who !== 'me' && (r.status === 404 || r.status === 400)) {
+      console.warn(`  ⚠️ Zoom has no user ${hostEmail} on this account — hosting on the app's own account instead`);
+      who = 'me';
+      r = await send(who);
+    }
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.join_url) throw new Error(`create ${r.status}: ${j.message || 'no join_url'}`);
-    console.log(`  🎥 Zoom meeting created (${j.id}) for "${body.topic}"`);
+    console.log(`  🎥 Zoom meeting created (${j.id}) for "${body.topic}" — host: ${who === 'me' ? "the app's own account" : hostEmail}`);
     return { join_url: j.join_url, id: String(j.id || ''), password: String(j.password || '') };
   } catch (err) {
     console.error('  ⚠️ Zoom meeting create failed:', err.message);
@@ -12296,8 +12741,22 @@ require('./backend/routes/emk-credentials')(app, {
   viewerIds: BA_CREDENTIALS_VIEWER_IDS,
 });
 
+// Salary Calculator / Payroll Register / Attendance Register — a month's pay
+// from approved leave, WFH and extra working. Naman always has it
+// (SALARY_VIEWER_IDS); anyone else now goes through canSeeSalary(), which
+// also honours an Access Control grant (2026-12-12). Reads leave_requests;
+// writes nothing, and stores no salary: the amount is typed in on the page.
+require('./backend/routes/salary')(app, {
+  db,
+  requireAuth,
+  canSeeSalary,
+});
+
 // Leave & WFH Policy — everyone signs it once (routes/leave-policy.js).
-require('./backend/routes/leave-policy')(app, { db, requireAuth, requireAdmin });
+// hasSignedPolicy is kept because POST /api/leaves, defined higher up, refuses
+// anyone who has not signed. That handler only runs after this line has, so the
+// assignment is always in place by the time it is read.
+leavePolicy = require('./backend/routes/leave-policy')(app, { db, requireAuth, requireAdmin });
 
 // Compose Email — admins send email from the app, every send logged (routes/compose-mail.js).
 require('./backend/routes/compose-mail')(app, {
@@ -12625,6 +13084,9 @@ const DELETED_RECORDS_RETENTION_DAYS = Number(process.env.DELETED_RECORDS_RETENT
 // the record of who deleted it are both gone for good. Owner-approved
 // (2026-07-16) as an explicit trade for keeping the table from growing without
 // bound (record_data can carry base64 photos).
+// Credit card rows are a second exception (2026-12-01): a deleted statement is
+// the only copy of that month's Ownership, Department and bill links, and the
+// Credit Card page offers to undo the delete, so they are kept for good.
 // Deleted users are the exception (2026-10-30): their tasks show the name from
 // here (fillDeletedUserNames), so past the window a user row is cut down to
 // id, name and email and kept, instead of dropped.
@@ -12638,11 +13100,17 @@ async function purgeDeletedRecords() {
     await db.query('UPDATE deleted_records SET record_data=? WHERE id=?',
       [JSON.stringify({ slim: true, id: d.id ?? null, name: d.name ?? '', email: d.email ?? '' }), o.id]);
   }
+  // Credit card rows are kept for good, like users. A deleted statement is the
+  // only copy of that month's Ownership, Department and bill links, and the
+  // Credit Card page offers to undo the delete — an offer that quietly stopped
+  // being true on the 61st day. Statements are a few rows each, so keeping them
+  // costs almost nothing next to losing a year-old month with no warning.
+  const KEPT = `source_table NOT IN ('users','cc_cards','cc_statements','cc_transactions')`;
   const [[{ due }]] = await db.query(
-    `SELECT COUNT(*) AS due FROM deleted_records WHERE deleted_at < NOW() - INTERVAL ? DAY AND source_table<>'users'`, [days]);
+    `SELECT COUNT(*) AS due FROM deleted_records WHERE deleted_at < NOW() - INTERVAL ? DAY AND ${KEPT}`, [days]);
   if (!due) return { purged: 0, retentionDays: days };
   const [r] = await db.query(
-    `DELETE FROM deleted_records WHERE deleted_at < NOW() - INTERVAL ? DAY AND source_table<>'users'`, [days]);
+    `DELETE FROM deleted_records WHERE deleted_at < NOW() - INTERVAL ? DAY AND ${KEPT}`, [days]);
   const purged = r.affectedRows || 0;
   console.log(`purgeDeletedRecords: removed ${purged} archive row(s) older than ${days} days`);
   return { purged, retentionDays: days };
