@@ -217,6 +217,13 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+// What build is actually running, for the reload toast (public/js/version-check.js).
+// VERCEL_GIT_COMMIT_SHA is set by Vercel on every deploy — preview (TM_branch) and
+// production (main) alike — so an open tab notices either kind of push. No auth:
+// a logged-out tab on the login page needs this exactly as much as a logged-in one.
+const APP_VERSION = process.env.VERCEL_GIT_COMMIT_SHA || String(Date.now());
+app.get('/api/version', (req, res) => res.json({ version: APP_VERSION }));
+
 // Most routes answer a failure with { error: err.message }, which for a 500
 // means raw MySQL / Google / driver text — table and column names, SQL, the
 // database user — shown to whoever triggered it, clients included. For a 5xx
