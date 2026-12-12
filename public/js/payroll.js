@@ -13,7 +13,7 @@
 // ══════════════════════════════════════════════════════
 
 let PR_DATA = null;                  // the last /register response
-let PR_TYPED = { p: {}, wo: {}, basic: {}, payable: {}, extra: {}, reason: {}, advance: {}, advanceGiven: {}, advanceReason: {} };
+let PR_TYPED = { p: {}, wo: {}, basic: {}, payable: {}, extra: {}, reason: {}, advance: {}, advanceGiven: {}, advanceEmiPlan: {}, advanceReason: {} };
 
 const prEsc = s => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -44,12 +44,13 @@ function prAllExtra() {
 }
 function prLoadExtra(month) {
   const m = prAllExtra()[month] || {};
-  const extra = {}, reason = {}, advance = {}, advanceGiven = {}, advanceReason = {};
+  const extra = {}, reason = {}, advance = {}, advanceGiven = {}, advanceEmiPlan = {}, advanceReason = {};
   for (const id of Object.keys(m)) {
     extra[id] = m[id].amount; reason[id] = m[id].reason; advance[id] = m[id].advance;
-    advanceGiven[id] = m[id].advanceGiven; advanceReason[id] = m[id].advanceReason;
+    advanceGiven[id] = m[id].advanceGiven; advanceEmiPlan[id] = m[id].advanceEmiPlan;
+    advanceReason[id] = m[id].advanceReason;
   }
-  return { extra, reason, advance, advanceGiven, advanceReason };
+  return { extra, reason, advance, advanceGiven, advanceEmiPlan, advanceReason };
 }
 
 // A single person's extra pay / advance for one month, read straight from
@@ -58,12 +59,26 @@ function prLoadExtra(month) {
 // depending on the other having been opened first in this session — PR_TYPED
 // only exists once the Register itself has loaded; the key in localStorage
 // does not.
+//
+// ⚠️ The EMI Plan's auto-fill is computed here too, not only read -- if an
+// employee has an active plan and the Register is NOT opened for this month
+// (the accountant went straight to the Salary Calculator instead), the
+// deduction must still show correctly. The Register's own prApplyEmiPlans()
+// does the same calculation and additionally WRITES it into PR_TYPED/
+// localStorage so the grid has something to display and let someone override;
+// this is the read-only fallback for whichever page gets there first.
 function prExtraFor(userId, month) {
   const row = (prAllExtra()[month] || {})[userId];
+  let advance = row ? prNum(row.advance) : 0;
+  if (!advance) {
+    const owed = prAdvanceBalanceAsOf(userId, prPrevMonth(month));
+    const plan = owed > 0 ? prActiveEmiPlan(userId, month) : 0;
+    if (plan) advance = Math.min(plan, owed);
+  }
   return {
     amount: row ? prNum(row.amount) : 0,
     reason: row ? String(row.reason || '').trim() : '',
-    advance: row ? prNum(row.advance) : 0,
+    advance,
     advanceGiven: row ? prNum(row.advanceGiven) : 0,
     advanceReason: row ? String(row.advanceReason || '').trim() : '',
   };
@@ -75,10 +90,11 @@ function prSaveExtra() {
     const ids = new Set([...Object.keys(PR_TYPED.extra), ...Object.keys(PR_TYPED.advance), ...Object.keys(PR_TYPED.advanceGiven)]);
     for (const id of ids) {
       const amount = PR_TYPED.extra[id], reason = PR_TYPED.reason[id], advance = PR_TYPED.advance[id],
-            advanceGiven = PR_TYPED.advanceGiven[id], advanceReason = PR_TYPED.advanceReason[id];
-      if (prNum(amount) > 0 || prNum(advance) > 0 || prNum(advanceGiven) > 0 ||
+            advanceGiven = PR_TYPED.advanceGiven[id], advanceEmiPlan = PR_TYPED.advanceEmiPlan[id],
+            advanceReason = PR_TYPED.advanceReason[id];
+      if (prNum(amount) > 0 || prNum(advance) > 0 || prNum(advanceGiven) > 0 || prNum(advanceEmiPlan) > 0 ||
           String(reason || '').trim() || String(advanceReason || '').trim()) {
-        m[id] = { amount, reason, advance, advanceGiven, advanceReason };
+        m[id] = { amount, reason, advance, advanceGiven, advanceEmiPlan, advanceReason };
       }
     }
     if (Object.keys(m).length) all[PR_DATA.month] = m; else delete all[PR_DATA.month];
@@ -112,8 +128,10 @@ async function prLoad() {
   const kept = prLoadExtra(r.month);
   PR_TYPED = { p: {}, wo: {}, basic: prLoadSalaries(), payable: {},
                extra: kept.extra, reason: kept.reason, advance: kept.advance,
-               advanceGiven: kept.advanceGiven, advanceReason: kept.advanceReason };
+               advanceGiven: kept.advanceGiven, advanceEmiPlan: kept.advanceEmiPlan,
+               advanceReason: kept.advanceReason };
   for (const row of r.rows) PR_TYPED.wo[row.id] = r.weekOff.total;
+  prApplyEmiPlans(r);
   prRender();
 }
 
@@ -231,16 +249,75 @@ function prAdvanceBalance(row) { return prAdvanceBalanceAsOf(row.id, PR_DATA.mon
 // Same math, but for any employee/month -- not just the Register's own
 // currently-loaded month -- so the Salary Calculator and the printed slip can
 // show the same running balance without needing the Register opened first.
+// ⚠️ Walked chronologically, applying the SAME auto-fill-from-plan logic
+// prExtraFor() uses for a month with no stored EMI of its own -- not just a
+// flat sum of whatever happens to be saved. Without this, asking for the
+// balance "as of" the very month an EMI was just auto-computed (but not yet
+// written anywhere, because the Register was never opened for it) answered
+// with the balance BEFORE that EMI, contradicting the EMI figure shown right
+// next to it on the same screen.
 function prAdvanceBalanceAsOf(userId, month) {
   const all = prAllExtra();
+  const months = new Set(Object.keys(all));
+  months.add(month); // this month may have no record yet and still owe one
   let balance = 0;
+  for (const m of [...months].sort()) {
+    if (m > month) continue;
+    const rec = all[m] && all[m][userId];
+    const given = rec ? prNum(rec.advanceGiven) : 0;
+    let advance = rec ? prNum(rec.advance) : 0;
+    if (!advance && balance > 0) {
+      const plan = prActiveEmiPlan(userId, m);
+      if (plan) advance = Math.min(plan, balance);
+    }
+    balance += given - advance;
+  }
+  return Math.round(balance * 100) / 100;
+}
+
+const prPrevMonth = ym => {
+  const m = /^(\d{4})-(\d{2})$/.exec(ym);
+  const d = new Date(Number(m[1]), Number(m[2]) - 1 - 1, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+// The EMI plan is set once, in the same month an advance is given -- carries
+// forward on its own after that, the same way a basic salary does, so nobody
+// has to re-type "1000 a month" every single month by hand. The ACTIVE plan is
+// whichever one was set most recently at or before the month asked about: a
+// person can take a second advance later and start a new plan, which then
+// takes over.
+function prActiveEmiPlan(userId, month) {
+  const all = prAllExtra();
+  let plan = 0, planMonth = '';
   for (const m of Object.keys(all)) {
     if (m > month) continue;
     const rec = all[m][userId];
-    if (!rec) continue;
-    balance += prNum(rec.advanceGiven) - prNum(rec.advance);
+    if (!rec || !prNum(rec.advanceEmiPlan)) continue;
+    if (m >= planMonth) { plan = prNum(rec.advanceEmiPlan); planMonth = m; }
   }
-  return Math.round(balance * 100) / 100;
+  return plan;
+}
+
+// Pre-fills this month's Advance EMI from the active plan, for anyone who (a)
+// has one, (b) still owes something as of last month, and (c) has not already
+// had an EMI typed or auto-filled for this month -- an auto-fill is written
+// into PR_TYPED/localStorage exactly like a typed one, so it never re-fires
+// for a month already settled, and a person can always type over it. The last
+// installment is capped at whatever is actually still owed, not the full
+// plan amount, so nobody is auto-charged more than they owe.
+function prApplyEmiPlans(r) {
+  let changed = false;
+  for (const row of r.rows) {
+    if (PR_TYPED.advance[row.id] != null && PR_TYPED.advance[row.id] !== '') continue;
+    const owed = prAdvanceBalanceAsOf(row.id, prPrevMonth(r.month));
+    if (owed <= 0) continue;
+    const plan = prActiveEmiPlan(row.id, r.month);
+    if (!plan) continue;
+    PR_TYPED.advance[row.id] = String(Math.min(plan, owed));
+    changed = true;
+  }
+  if (changed) prSaveExtra();
 }
 
 // A money cell, with the day count that produced it kept beside it.
@@ -262,6 +339,22 @@ function prMoneyCell(amount, days, cls, unit) {
   // WFH), so repeating it here was clutter, not information.
   if (!amount) return `<span class="pr-days">${days}${unit}</span>`;
   return `<span class="${cls}">${prRs(amount)}</span>`;
+}
+
+// The month an advance is given is not a recovery month -- recovery starts
+// the month after, from the EMI Plan. An empty, ordinary-looking box right
+// there invites typing an EMI in twice (once implicitly via the plan, once by
+// hand) the same month the plan was just set up. If a real value already
+// exists for this month regardless (someone deliberately chose to also
+// deduct something immediately), it still shows and is still editable --
+// nothing already typed is ever hidden by this.
+function prEmiCellHtml(row) {
+  const hasValue = PR_TYPED.advance[row.id] != null && PR_TYPED.advance[row.id] !== '';
+  if (prAdvanceGiven(row) > 0 && !hasValue) {
+    return `<span class="pr-dim" title="Recovery starts next month, from the EMI Plan -- nothing to fill in here this month">starts next month</span>`;
+  }
+  return `<input class="pr-in" style="width:84px" value="${PR_TYPED.advance[row.id] == null ? '' : prEsc(PR_TYPED.advance[row.id])}"
+     oninput="prType('advance',${row.id},this.value)" onfocus="this.select()">`;
 }
 
 function prCtc(row) {
@@ -305,7 +398,8 @@ const PR_COL = {
   cwdays: r => r.cw, adays: r => r.a, hldays: r => r.hl, wfh: r => r.wfhExcess,
   payable: prPayable, basic: r => prNum(PR_TYPED.basic[r.id]), earned: prEarned,
   cw: prOvertime, wfhamt: prWfhCut, a: prAbsentCut, hl: prHalfCut,
-  advance: prAdvance, advanceGiven: prAdvanceGiven, advanceBalance: prAdvanceBalance, extra: prExtra, ctc: prCtc,
+  advance: prAdvance, advanceGiven: prAdvanceGiven, advanceEmiPlan: r => prNum(PR_TYPED.advanceEmiPlan[r.id]),
+  advanceBalance: prAdvanceBalance, extra: prExtra, ctc: prCtc,
 };
 
 function prVisible() {
@@ -412,7 +506,8 @@ function prRender() {
       <td class="pr-c pr-money" title="${row.a} absent day(s), a full day's pay each">${money(prAbsentCut(row), row.a, 'pr-bad', 'd')}</td>
       <td class="pr-c pr-money" title="${row.hl} half day(s), half a day's pay each">${money(prHalfCut(row), row.hl, 'pr-bad', ' HL')}</td>
       <td class="pr-c">${cell('advanceGiven', row, PR_TYPED.advanceGiven[row.id], '84px')}</td>
-      <td class="pr-c">${cell('advance', row, PR_TYPED.advance[row.id], '84px')}</td>
+      <td class="pr-c">${cell('advanceEmiPlan', row, PR_TYPED.advanceEmiPlan[row.id], '74px')}</td>
+      <td class="pr-c pr-advance-emi">${prEmiCellHtml(row)}</td>
       <td class="pr-c pr-advance-balance">${balanceCell(row)}</td>
       <td class="pr-c pr-advance-reason">${advanceReasonCell(row)}</td>
       <td class="pr-c">${cell('extra', row, PR_TYPED.extra[row.id], '84px')}</td>
@@ -477,7 +572,7 @@ function prRender() {
         <th colspan="4">Other days</th>
         <th rowspan="2" class="pr-pay pr-sortable" title="Same as TOTAL DAYS by default -- WFH no longer reduces it, see WFH Amount. Overridable on its own. Click to sort." onclick="prSort('payable')">PAYABLE<br>DAYS</th>
         <th colspan="3">Money earned  ( + )</th>
-        <th colspan="7">Money deducted  ( − )</th>
+        <th colspan="8">Money deducted  ( − )</th>
         <th colspan="2">Extra pay  ( + )</th>
         <th rowspan="2" class="pr-ctc pr-sortable" title="Earned + CW + extra pay − WFH − absent − half day − advance. Click to sort." onclick="prSort('ctc')">MONTHLY<br>CTC</th>
       </tr>
@@ -499,7 +594,8 @@ function prRender() {
         ${th('a', 'Absent Amount', 'A full day\'s pay for each absent day. Click to sort.')}
         ${th('hl', 'HL Amount', 'Half a day\'s pay for each half day. Click to sort.')}
         ${th('advanceGiven', 'Advance Given', 'A new cash advance paid out this month -- adds to the running balance below, does not touch this month\'s CTC on its own. Type it in. Click to sort.')}
-        ${th('advance', 'Advance EMI', 'This month\'s recovery cut against an advance already given -- reduces CTC. Type it in. Click to sort.')}
+        ${th('advanceEmiPlan', 'EMI Plan', 'How much to auto-deduct each month until the balance is paid off. Set it once, in the month a new advance is given -- it then fills Advance EMI by itself every month after, capped at whatever is still owed. Click to sort.')}
+        ${th('advance', 'Advance EMI', 'This month\'s recovery cut against an advance already given -- auto-filled from the EMI Plan when there is one, reduces CTC. Blank, not typeable, in the same month a new advance is given -- recovery starts the month after. Type over it any later month you want a different amount. Click to sort.')}
         ${th('advanceBalance', 'Advance Balance', 'Running total: everything given so far minus everything recovered (EMI) so far. Click to sort.')}
         <th title="Required whenever a new advance is given">Advance Reason</th>
         ${th('extra', 'Extra Pay', 'A flat amount on top — a bonus, an incentive, an arrear. Not per day. Click to sort.')}
@@ -521,11 +617,15 @@ function prRender() {
       CW (compensatory work, i.e. extra working): under 3 hours on a date earns nothing, 3 to 6 hours is half a day,
       above 6 hours a full day. One WFH day a month is free; each one beyond that
       costs half a day. A half day costs half a day's pay.
-      <br><strong>Advance:</strong> Advance Given is cash paid out this month — it does not touch CTC by
-      itself, it only adds to the balance. Advance EMI is this month's recovery cut against that
-      balance — it does reduce CTC. <strong>Advance Balance</strong> is the running total (everything given,
-      minus everything recovered) across every month on record for that person, so it keeps meaning after the
-      register moves on to the next month.
+      <br><strong>Advance:</strong> fill it in ONCE, the month it is given — Advance Given (cash paid out; does not
+      touch CTC by itself, it only adds to the balance) and <strong>EMI Plan</strong> (how much to auto-deduct every
+      month after that) together. From the very next month, <strong>Advance EMI</strong> fills itself in on its own
+      (capped at whatever is still owed) — nothing to type, ever, unless you want a different amount that month.
+      That is also why Advance EMI has no box at all in the SAME month an advance is given: recovery starts the
+      month after, not immediately, so there is nothing to fill in there yet. Advance EMI is the only one of the
+      three that actually reduces CTC. <strong>Advance Balance</strong>
+      is the running total (everything given, minus everything recovered) across every month on record for that
+      person, so it keeps meaning after the register moves on to the next month.
       <br>These are the same rules the Salary Calculator applies, and the two pages agree
       person by person. P, WO and payable can be typed over. Extra pay and a new advance each need
       their own reason before the CSV will download. Basic salaries stay in this browser and carry to the
@@ -571,8 +671,9 @@ function prBulkSalaryOpen() {
   const rowsHtml = rows.map(r => `
     <div style="display:flex;align-items:center;gap:12px;padding:7px 4px;border-bottom:1px solid #f1f5f9">
       <div style="flex:1;font-size:13px;color:#0f172a">${prEsc(r.name)}<span style="color:#94a3b8;font-size:11px;margin-left:6px">${prEsc(r.department || '')}</span></div>
-      <input type="text" inputmode="numeric" class="pr-bulk-in" data-id="${r.id}"
+      <input type="text" inputmode="numeric" autocomplete="off" class="pr-bulk-in" data-id="${r.id}"
         value="${PR_TYPED.basic[r.id] ? prEsc(PR_TYPED.basic[r.id]) : ''}" placeholder="—"
+        oninput="this.value=this.value.replace(/[^0-9]/g,'')"
         onpaste="prBulkSalaryPaste(event)"
         style="width:110px;box-sizing:border-box;border:1.5px solid #e2e8f0;border-radius:8px;padding:6px 8px;font-size:13px;text-align:right;outline:none">
     </div>`).join('');
@@ -619,9 +720,11 @@ function prBulkSalaryPaste(e) {
   lines.forEach((line, i) => {
     const input = inputs[startIdx + i];
     if (!input) return;
-    // Tolerate a Name<TAB>Salary paste too -- take whichever column is last.
+    // Tolerate a Name<TAB>Salary paste too -- take whichever column is last,
+    // and strip anything that is not a digit, the same rule a typed keystroke
+    // already follows.
     const cells = line.split('\t');
-    input.value = cells[cells.length - 1].trim();
+    input.value = cells[cells.length - 1].trim().replace(/[^0-9]/g, '');
   });
 }
 
@@ -669,7 +772,8 @@ function prType(kind, id, value) {
   if (kind === 'payable') PR_TYPED.payable[id] = value === '' ? null : prNum(value);
   else PR_TYPED[kind][id] = value;
   if (kind === 'basic') prSaveSalaries();
-  if (kind === 'extra' || kind === 'reason' || kind === 'advance' || kind === 'advanceGiven' || kind === 'advanceReason') prSaveExtra();
+  if (kind === 'extra' || kind === 'reason' || kind === 'advance' || kind === 'advanceGiven' ||
+      kind === 'advanceEmiPlan' || kind === 'advanceReason') prSaveExtra();
 
   // By id, not by index: with a filter or a sort on, the row's position in
   // PR_DATA.rows is no longer its position on screen.
@@ -701,6 +805,14 @@ function prType(kind, id, value) {
         box.placeholder = prAdvanceGiven(row) > 0 ? 'Reason required' : '—';
       }
       prShowMissing();
+    }
+    // Typing a new Given amount is what turns this month into "a giving
+    // month" (or stops being one, if cleared back to blank) -- the EMI cell
+    // has to swap between the placeholder and a real box immediately, not
+    // only after the next full redraw.
+    if (kind === 'advanceGiven') {
+      const emiTd = tr.querySelector('.pr-advance-emi');
+      if (emiTd) emiTd.innerHTML = prEmiCellHtml(row);
     }
     // Both sides of the ledger move the balance, so either one typed has to
     // redraw it -- not just the side that happened to change.
@@ -765,7 +877,7 @@ function prExport() {
   const lines = [['Employee Name', 'Department', 'P', 'PL', 'PWFH', 'WO', 'Bonus', 'TOTAL DAYS',
                   'CW Days', 'Absent Days', 'HL Days', 'WFH', 'PAYABLE DAYS',
                   'Basic Salary', 'Earned', 'CW Amount', 'WFH Amount', 'Absent Amount',
-                  'HL Amount', 'Advance Given', 'Advance EMI', 'Advance Balance', 'Advance Reason',
+                  'HL Amount', 'Advance Given', 'EMI Plan', 'Advance EMI', 'Advance Balance', 'Advance Reason',
                   'Extra Pay', 'Reason', 'Monthly CTC'].join(',')];
   const shown = prVisible();
   for (const row of shown) {
@@ -773,7 +885,7 @@ function prExport() {
       row.bonusDays || 0, prTotalDays(row), row.cw, row.a, row.hl, row.wfhExcess, prPayable(row),
       prNum(PR_TYPED.basic[row.id]) || '', prEarned(row) || '', prOvertime(row) || '',
       prWfhCut(row) || '', prAbsentCut(row) || '', prHalfCut(row) || '', prAdvanceGiven(row) || '',
-      prAdvance(row) || '', prAdvanceBalance(row) || '',
+      prNum(PR_TYPED.advanceEmiPlan[row.id]) || '', prAdvance(row) || '', prAdvanceBalance(row) || '',
       prAdvanceReason(row), prExtra(row) || '', prReason(row), prCtc(row) || ''].map(q).join(','));
   }
   // The month and the divisor travel with the file: a CTC column means nothing
