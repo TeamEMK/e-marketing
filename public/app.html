@@ -1990,6 +1990,11 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       #page-payroll .pr-pay .pr-in{font-weight:700}
       #page-payroll .pr-ctc{font-weight:700;text-align:right}
       #page-payroll .pr-dim{color:var(--ink-soft);font-weight:400}
+      /* Basic Salary is read-only in the grid -- set through Bulk-fill Basic
+         Salary instead -- but still a shortcut into that dialog, so it looks
+         clickable rather than looking like a dead end. */
+      #page-payroll .pr-basic-ro{text-align:right;cursor:pointer;border-bottom:1.5px dotted var(--ink-soft)}
+      #page-payroll .pr-basic-ro:hover{background:rgba(217,119,6,.08)}
       #page-payroll .pr-bad{color:#dc2626;font-weight:700}
       #page-payroll .pr-hl{color:#b45309;font-weight:700;border-bottom:1.5px dotted #b45309;cursor:help}
       #page-payroll .pr-flag{display:inline-block;width:15px;height:15px;line-height:15px;text-align:center;font-size:10px;font-weight:800;color:#fff;background:#f59e0b;border-radius:50%;cursor:help;margin-left:4px}

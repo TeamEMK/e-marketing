@@ -368,7 +368,8 @@ function prRender() {
       <td class="pr-c" title="${row.wfh} WFH day(s) taken in all: ${prPaidWfh(row)} free (PWFH) + ${row.wfhExcess} chargeable (shown here) -- see WFH Amount">${row.wfhExcess}</td>
       <td class="pr-c pr-pay">${cell('payable', row, prPayable(row), '62px')}</td>
 
-      <td class="pr-c">${cell('basic', row, PR_TYPED.basic[row.id], '92px')}</td>
+      <td class="pr-c pr-basic-ro" title="Set through Bulk-fill Basic Salary -- click to open it" onclick="prBulkSalaryOpen()">${
+        prNum(PR_TYPED.basic[row.id]) ? prRs(PR_TYPED.basic[row.id]) : '<span class="pr-dim">—</span>'}</td>
       <td class="pr-c pr-money" title="Basic ÷ ${r.daysInMonth} × ${prPayable(row)} payable days">${
         prEarned(row) ? prRs(prEarned(row)) : '<span class="pr-dim">—</span>'}</td>
       <td class="pr-c pr-money" title="${row.cw} day(s) of approved extra working">${money(prOvertime(row), row.cw, 'pr-good', 'd')}</td>
@@ -406,7 +407,7 @@ function prRender() {
         <div class="pr-note">
           Week off = every Sunday plus the last Saturday (${r.weekOff.sundays.length} + 1).
           PL, A, HL, WFH and CW come from approved leave records.
-          <strong>P</strong> is worked out as days in month − WO − PL; type over it to change it. <strong>Basic Salary</strong> and <strong>Advance</strong> are yours to fill.
+          <strong>P</strong> is worked out as days in month − WO − PL; type over it to change it. <strong>Basic Salary</strong> is set through <strong>Bulk-fill Basic Salary</strong> below (click a value to open it), not typed in here. <strong>Advance</strong> is yours to fill.
         </div>
       </div>
       <div class="pr-total">
@@ -454,7 +455,7 @@ function prRender() {
         ${th('adays', 'Absent Days', 'Full-day leave beyond the free one. Click to sort.')}
         ${th('hldays', 'HL Days', 'Half day leave taken. Click to sort.')}
         ${th('wfh', 'WFH', 'Chargeable WFH days -- beyond the free quota (see PWFH). PWFH + WFH = total WFH taken. Each one costs half a day, under WFH Amount. Click to sort.')}
-        ${th('basic', 'Basic Salary', 'The monthly salary. Type it in. Click to sort.')}
+        ${th('basic', 'Basic Salary', 'The monthly salary -- read-only here, click a value or use Bulk-fill Basic Salary below to set it. Click the column header to sort.')}
         ${th('earned', 'Earned', 'Basic ÷ days in month × payable days. Click to sort.')}
         ${th('cw', 'CW Amount', 'Compensatory work pay. Under 3 hours on a date earns nothing, 3–6 hours is half a day, above 6 hours a full day. Click to sort.')}
         ${th('wfhamt', 'WFH Amount', 'Half a day\'s pay for each WFH day beyond the free one. Click to sort.')}
@@ -507,9 +508,100 @@ function prRender() {
     </div>
 
     <div class="pr-actions">
+      <button class="btn-secondary" onclick="prBulkSalaryOpen()">📋 Bulk-fill Basic Salary</button>
       <button class="btn-secondary" onclick="prClearSalaries()">Clear saved salaries</button>
       <button class="btn-primary" onclick="prExport()">⬇ Download as CSV</button>
     </div>`;
+}
+
+// Typing each employee's Basic Salary one box at a time is fine for a handful
+// of edits, but filling it in for everyone every month is the common case.
+// A real number box per employee -- not a shared textarea pretending to be a
+// spreadsheet -- so each field is unmistakably its own, tied to that one
+// person by its own data-id, with nothing to match by name and so nothing
+// that can land on the wrong employee.
+function prBulkSalaryOpen() {
+  prBulkSalaryClose();
+  const rows = PR_DATA.rows.slice().sort((a, b) => a.name.localeCompare(b.name));
+  const rowsHtml = rows.map(r => `
+    <div style="display:flex;align-items:center;gap:12px;padding:7px 4px;border-bottom:1px solid #f1f5f9">
+      <div style="flex:1;font-size:13px;color:#0f172a">${prEsc(r.name)}<span style="color:#94a3b8;font-size:11px;margin-left:6px">${prEsc(r.department || '')}</span></div>
+      <input type="text" inputmode="numeric" class="pr-bulk-in" data-id="${r.id}"
+        value="${PR_TYPED.basic[r.id] ? prEsc(PR_TYPED.basic[r.id]) : ''}" placeholder="—"
+        onpaste="prBulkSalaryPaste(event)"
+        style="width:110px;box-sizing:border-box;border:1.5px solid #e2e8f0;border-radius:8px;padding:6px 8px;font-size:13px;text-align:right;outline:none">
+    </div>`).join('');
+  const o = document.createElement('div');
+  o.id = 'prBulkOverlay';
+  o.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:999;display:flex;align-items:center;justify-content:center');
+  o.innerHTML =
+    '<div style="background:#fff;border-radius:16px;padding:22px;width:min(520px,96vw);max-height:90vh;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.22)">' +
+      '<div style="display:flex;align-items:flex-start;gap:12px;margin-bottom:14px">' +
+        '<div style="flex:1">' +
+          '<div style="font-size:16px;font-weight:700;color:#0f172a">Bulk-fill Basic Salary</div>' +
+          '<div style="font-size:12px;color:#64748b;margin-top:2px">Every employee has their own box, already showing whatever salary is on record. Type a number in each, or paste a column of numbers into the first one to fill the rest in order.</div>' +
+        '</div>' +
+        '<button type="button" onclick="prBulkSalaryClose()" style="background:#f1f5f9;border:0;border-radius:8px;width:32px;height:32px;font-size:16px;cursor:pointer;color:#475569;flex-shrink:0">&times;</button>' +
+      '</div>' +
+      `<div style="overflow:auto;max-height:55vh;border:1.5px solid #e2e8f0;border-radius:10px;padding:4px 10px">${rowsHtml}</div>` +
+      '<div id="prBulkHint" style="font-size:12px;color:#64748b;margin-top:8px"></div>' +
+      '<div style="display:flex;gap:10px;justify-content:flex-end;align-items:center;margin-top:14px;border-top:1px solid #f1f5f9;padding-top:12px">' +
+        '<button type="button" class="btn-secondary" onclick="prBulkSalaryClose()">Cancel</button>' +
+        '<button type="button" class="btn-primary" onclick="prBulkSalaryApply()">Apply</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(o);
+  setTimeout(function () { const t = document.querySelector('#prBulkOverlay .pr-bulk-in'); if (t) t.focus(); }, 50);
+}
+
+function prBulkSalaryClose() {
+  const o = document.getElementById('prBulkOverlay');
+  if (o) o.remove();
+}
+
+// Pasting a whole column from Excel into any one box fills that box and every
+// one below it, in the order the list is already showing -- the familiar
+// spreadsheet paste-down, without needing to match anything by name since
+// each box already belongs to a specific person.
+function prBulkSalaryPaste(e) {
+  const text = (e.clipboardData || window.clipboardData).getData('text');
+  const lines = text.split(/\r?\n/).filter(l => l.trim() !== '');
+  if (lines.length <= 1) return; // a single value: let the normal paste happen
+  e.preventDefault();
+  const inputs = Array.from(document.querySelectorAll('#prBulkOverlay .pr-bulk-in'));
+  const startIdx = inputs.indexOf(e.target);
+  if (startIdx < 0) return;
+  lines.forEach((line, i) => {
+    const input = inputs[startIdx + i];
+    if (!input) return;
+    // Tolerate a Name<TAB>Salary paste too -- take whichever column is last.
+    const cells = line.split('\t');
+    input.value = cells[cells.length - 1].trim();
+  });
+}
+
+function prBulkSalaryApply() {
+  const inputs = Array.from(document.querySelectorAll('#prBulkOverlay .pr-bulk-in'));
+  let applied = 0;
+  for (const input of inputs) {
+    const raw = input.value.trim();
+    // A box left blank is a person meant to stay untouched (a mid-month
+    // joiner, someone not ready yet) -- not zeroed out just for being blank.
+    if (!raw) continue;
+    PR_TYPED.basic[Number(input.dataset.id)] = prNum(raw);
+    applied++;
+  }
+
+  if (!applied) {
+    const hint = document.getElementById('prBulkHint');
+    if (hint) hint.textContent = 'Nothing to apply — fill in at least one salary first.';
+    return;
+  }
+
+  prSaveSalaries();
+  prBulkSalaryClose();
+  prRender();
+  showToast(`Filled Basic Salary for ${applied} employee(s).`);
 }
 
 // Keep the banner in step while someone types, without redrawing the table.
