@@ -95,8 +95,12 @@ async function salCalculate() {
 // this one function, or the header, the footer line, the copied text and the
 // printed slip could each show a different number for the same month.
 function salNetWithExtra(r) {
-  const ex = r.registerExtra || { amount: 0, advance: 0 };
-  return Math.round((r.netSalary + (ex.amount || 0) - (ex.advance || 0)) * 100) / 100;
+  const ex = r.registerExtra || { amount: 0, advance: 0, advanceGiven: 0 };
+  // Advance Given is paid out through this same net, the month it is given --
+  // the user's own call, and the Register's prCtc() does the identical +given
+  // -advance so the two pages can never disagree on what this person actually
+  // took home for the month.
+  return Math.round((r.netSalary + (ex.amount || 0) + (ex.advanceGiven || 0) - (ex.advance || 0)) * 100) / 100;
 }
 
 function salRender(r) {
@@ -132,7 +136,7 @@ function salRender(r) {
         ${wfh.deduction ? line('Work from home', `${wfh.total} day${wfh.total === 1 ? '' : 's'}, ${wfh.allowed} free — ${wfh.excess} at half pay`, wfh.deduction, '-') : ''}
         ${lv.deduction ? line('Unpaid leave', `${lv.total} leave${lv.total === 1 ? '' : 's'}, ${lv.paid} paid — ${lv.unpaid} unpaid`, lv.deduction, '-') : ''}
         ${r.halfDay && r.halfDay.deduction ? line('Half day leave', `${r.halfDay.total} half day${r.halfDay.total === 1 ? '' : 's'}, half a day's pay each`, r.halfDay.deduction, '-') : ''}
-        ${reg.advanceGiven ? line('Advance given', reg.advanceReason || 'entered on the Payroll Register, no reason recorded', reg.advanceGiven, '') : ''}
+        ${reg.advanceGiven ? line('Advance given', reg.advanceReason || 'entered on the Payroll Register, no reason recorded', reg.advanceGiven, '+') : ''}
         ${reg.advance ? line('Advance EMI', reg.advanceReason || 'entered on the Payroll Register, no reason recorded', reg.advance, '-') : ''}
         ${reg.balance ? `<div class="sal-line"><div class="sal-line-l"><span class="sal-line-label">Advance balance outstanding</span></div><div class="sal-line-a">${salRs(reg.balance)}</div></div>` : ''}
         <div class="sal-line sal-total">
@@ -214,7 +218,7 @@ function salCopy() {
   if (r.wfh.deduction) L.push(`WFH over limit   − ${salRs(r.wfh.deduction)}  (${r.wfh.excess} day${r.wfh.excess === 1 ? '' : 's'})`);
   if (r.leave.deduction) L.push(`Unpaid leave     − ${salRs(r.leave.deduction)}  (${r.leave.unpaid} leave${r.leave.unpaid === 1 ? '' : 's'})`);
   if (r.halfDay && r.halfDay.deduction) L.push(`Half day leave   − ${salRs(r.halfDay.deduction)}  (${r.halfDay.total} half day${r.halfDay.total === 1 ? '' : 's'})`);
-  if (reg.advanceGiven) L.push(`Advance given      ${salRs(reg.advanceGiven)}  (${reg.advanceReason || 'no reason recorded'})`);
+  if (reg.advanceGiven) L.push(`Advance given    + ${salRs(reg.advanceGiven)}  (${reg.advanceReason || 'no reason recorded'})`);
   if (reg.advance) L.push(`Advance EMI      − ${salRs(reg.advance)}  (${reg.advanceReason || 'no reason recorded'})`);
   if (reg.balance) L.push(`Advance balance outstanding   ${salRs(reg.balance)}`);
   L.push(`NET SALARY         ${salRs(salNetWithExtra(r))}`);

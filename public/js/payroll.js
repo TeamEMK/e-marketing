@@ -237,8 +237,9 @@ const prAbsentCut = row => Math.round(prRate(row) * row.a * 100) / 100;
 const prHalfCut = row => Math.round(prRate(row) * (row.halfDayCutDays || 0) * 100) / 100;
 // Advance EMI is this month's recovery cut -- it reduces CTC, same as the old
 // single Advance field always did. Advance Given is a new cash advance paid
-// out this month -- it does NOT touch CTC on its own; it only adds to the
-// running balance that EMIs then pay down over the months that follow.
+// out THROUGH this same CTC the month it is given (the user's own call: the
+// company hands it over as part of the same payment, not separately) -- it
+// also adds to the running balance that EMIs then pay down afterward.
 const prAdvance = row => prNum(PR_TYPED.advance[row.id]);
 const prAdvanceGiven = row => prNum(PR_TYPED.advanceGiven[row.id]);
 // Running total across every month on record for this person, not just the
@@ -360,11 +361,16 @@ function prEmiCellHtml(row) {
 function prCtc(row) {
   const basic = prNum(PR_TYPED.basic[row.id]);
   const extra = prExtra(row);
-  if (!basic && !extra) return 0;
+  const given = prAdvanceGiven(row);
+  if (!basic && !extra && !given) return 0;
   // Rounded once, from the unrounded parts, for the reason the backend
   // documents: rounding each line first and adding those drifts by a paisa.
   const rate = prRate(row);
-  const exact = rate * prPayable(row) + rate * row.cw + extra
+  // Advance Given is paid out THROUGH this same payment, not separately --
+  // the user's own confirmation, since without it CTC would quietly under-pay
+  // whoever just got an advance by exactly the advance amount. Advance EMI is
+  // the opposite direction (recovering a past advance) and keeps subtracting.
+  const exact = rate * prPayable(row) + rate * row.cw + extra + given
     - rate * (row.wfhCutDays || 0) - rate * row.a - rate * (row.halfDayCutDays || 0) - prAdvance(row);
   return Math.round(exact * 100) / 100;
 }
@@ -381,8 +387,8 @@ const PR_SHOW = {
   all: ['Everyone', () => true],
   movers: ['Only rows with leave, WFH or CW', r => r.pl || r.a || r.hl || r.wfh || r.cw],
   deductions: ['Only rows losing pay', r => r.a || r.hl || r.wfhCutDays],
-  filled: ['Only rows with a salary', r => prNum(PR_TYPED.basic[r.id]) > 0 || prExtra(r) > 0],
-  blank: ['Only rows with no salary yet', r => !prNum(PR_TYPED.basic[r.id]) && !prExtra(r)],
+  filled: ['Only rows with a salary', r => prNum(PR_TYPED.basic[r.id]) > 0 || prExtra(r) > 0 || prAdvanceGiven(r) > 0],
+  blank: ['Only rows with no salary yet', r => !prNum(PR_TYPED.basic[r.id]) && !prExtra(r) && !prAdvanceGiven(r)],
   extra: ['Only rows with extra pay', r => prExtra(r) > 0],
   noreason: ['Only extra pay or advance with no reason', prAnyNeedsReason],
 };
@@ -518,7 +524,7 @@ function prRender() {
 
   // The total follows what is on screen, and its label says so — a department
   // filter is usually a question about that department's wage bill.
-  const paid = shown.filter(x => prNum(PR_TYPED.basic[x.id]) > 0 || prExtra(x) > 0);
+  const paid = shown.filter(x => prNum(PR_TYPED.basic[x.id]) > 0 || prExtra(x) > 0 || prAdvanceGiven(x) > 0);
   const total = paid.reduce((s, x) => s + prCtc(x), 0);
   // The missing-reason check deliberately covers EVERY row, filtered out or
   // not: payroll is one document, and a problem must not be hideable behind a
@@ -574,7 +580,7 @@ function prRender() {
         <th colspan="3">Money earned  ( + )</th>
         <th colspan="8">Money deducted  ( − )</th>
         <th colspan="2">Extra pay  ( + )</th>
-        <th rowspan="2" class="pr-ctc pr-sortable" title="Earned + CW + extra pay − WFH − absent − half day − advance. Click to sort." onclick="prSort('ctc')">MONTHLY<br>CTC</th>
+        <th rowspan="2" class="pr-ctc pr-sortable" title="Earned + CW + extra pay + advance given − WFH − absent − half day − advance EMI. Click to sort." onclick="prSort('ctc')">MONTHLY<br>CTC</th>
       </tr>
       <tr>
         ${th('name', 'Employee Name', 'Click to sort by name')}
@@ -593,7 +599,7 @@ function prRender() {
         ${th('wfhamt', 'WFH Amount', 'Half a day\'s pay for each WFH day beyond the free one. Click to sort.')}
         ${th('a', 'Absent Amount', 'A full day\'s pay for each absent day. Click to sort.')}
         ${th('hl', 'HL Amount', 'Half a day\'s pay for each half day. Click to sort.')}
-        ${th('advanceGiven', 'Advance Given', 'A new cash advance paid out this month -- adds to the running balance below, does not touch this month\'s CTC on its own. Type it in. Click to sort.')}
+        ${th('advanceGiven', 'Advance Given', 'A new cash advance, paid out through this same CTC this month -- also adds to the running balance below. Type it in. Click to sort.')}
         ${th('advanceEmiPlan', 'EMI Plan', 'How much to auto-deduct each month until the balance is paid off. Set it once, in the month a new advance is given -- it then fills Advance EMI by itself every month after, capped at whatever is still owed. Click to sort.')}
         ${th('advance', 'Advance EMI', 'This month\'s recovery cut against an advance already given -- auto-filled from the EMI Plan when there is one, reduces CTC. Blank, not typeable, in the same month a new advance is given -- recovery starts the month after. Type over it any later month you want a different amount. Click to sort.')}
         ${th('advanceBalance', 'Advance Balance', 'Running total: everything given so far minus everything recovered (EMI) so far. Click to sort.')}
@@ -613,12 +619,12 @@ function prRender() {
       rupee figure further along, so none of it hides inside another column. One paid
       leave a month is free, and not taking it pays the bonus day.
       <br><strong>Money:</strong> Basic ÷ ${r.daysInMonth} × payable days = <strong>Earned</strong>,
-      then + CW + extra pay − WFH − absent − half day − <strong>advance EMI</strong> = <strong>Monthly CTC</strong>.
-      CW (compensatory work, i.e. extra working): under 3 hours on a date earns nothing, 3 to 6 hours is half a day,
-      above 6 hours a full day. One WFH day a month is free; each one beyond that
+      then + CW + extra pay + <strong>advance given</strong> − WFH − absent − half day − <strong>advance EMI</strong>
+      = <strong>Monthly CTC</strong>. CW (compensatory work, i.e. extra working): under 3 hours on a date earns nothing,
+      3 to 6 hours is half a day, above 6 hours a full day. One WFH day a month is free; each one beyond that
       costs half a day. A half day costs half a day's pay.
-      <br><strong>Advance:</strong> fill it in ONCE, the month it is given — Advance Given (cash paid out; does not
-      touch CTC by itself, it only adds to the balance) and <strong>EMI Plan</strong> (how much to auto-deduct every
+      <br><strong>Advance:</strong> fill it in ONCE, the month it is given — Advance Given (cash paid out THROUGH this
+      same CTC, the month it is given) and <strong>EMI Plan</strong> (how much to auto-deduct every
       month after that) together. From the very next month, <strong>Advance EMI</strong> fills itself in on its own
       (capped at whatever is still owed) — nothing to type, ever, unless you want a different amount that month.
       That is also why Advance EMI has no box at all in the SAME month an advance is given: recovery starts the
@@ -654,6 +660,7 @@ function prRender() {
 
     <div class="pr-actions">
       <button class="btn-secondary" onclick="prBulkSalaryOpen()">📋 Bulk-fill Basic Salary</button>
+      <button class="btn-secondary" onclick="prGiveAdvanceOpen()">💰 Give an Advance</button>
       <button class="btn-secondary" onclick="prClearSalaries()">Clear saved salaries</button>
       <button class="btn-primary" onclick="prExport()">⬇ Download as CSV</button>
     </div>`;
@@ -752,6 +759,75 @@ function prBulkSalaryApply() {
   showToast(`Filled Basic Salary for ${applied} employee(s).`);
 }
 
+// A single, one-time action for the whole thing an advance actually is: pick
+// a person, say how much and how much a month, give a reason, done -- the
+// same Advance Given / EMI Plan / Advance Reason fields the grid's own
+// columns use, just reached through one clear door instead of three columns
+// found by scrolling a wide table. The grid columns stay fully editable too
+// (this is a convenience, not the only way in), the same relationship
+// Bulk-fill Basic Salary has with the read-only Basic Salary cell.
+function prGiveAdvanceOpen() {
+  prGiveAdvanceClose();
+  const rows = PR_DATA.rows.slice().sort((a, b) => a.name.localeCompare(b.name));
+  const options = rows.map(r => `<option value="${r.id}">${prEsc(r.name)}${r.department ? ' — ' + prEsc(r.department) : ''}</option>`).join('');
+  const o = document.createElement('div');
+  o.id = 'prGiveAdvanceOverlay';
+  o.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:999;display:flex;align-items:center;justify-content:center');
+  o.innerHTML =
+    '<div style="background:#fff;border-radius:16px;padding:22px;width:min(440px,96vw);box-shadow:0 16px 48px rgba(0,0,0,.22)">' +
+      '<div style="display:flex;align-items:flex-start;gap:12px;margin-bottom:14px">' +
+        '<div style="flex:1">' +
+          '<div style="font-size:16px;font-weight:700;color:#0f172a">Give an Advance</div>' +
+          `<div style="font-size:12px;color:#64748b;margin-top:2px">For ${prEsc(prMonthName(PR_DATA.month))}. Added to this month's CTC, paid out through the same payment. From next month, the EMI cuts itself from their pay on its own -- nothing more to fill in.</div>` +
+        '</div>' +
+        '<button type="button" onclick="prGiveAdvanceClose()" style="background:#f1f5f9;border:0;border-radius:8px;width:32px;height:32px;font-size:16px;cursor:pointer;color:#475569;flex-shrink:0">&times;</button>' +
+      '</div>' +
+      '<label style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px">Employee</label>' +
+      `<select id="prGaEmp" style="width:100%;box-sizing:border-box;border:1.5px solid #e2e8f0;border-radius:8px;padding:8px;font-size:13px;margin-bottom:12px">${options}</select>` +
+      '<label style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px">Advance amount (given this month)</label>' +
+      '<input id="prGaGiven" type="text" inputmode="numeric" autocomplete="off" placeholder="e.g. 5000" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')" ' +
+        'style="width:100%;box-sizing:border-box;border:1.5px solid #e2e8f0;border-radius:8px;padding:8px;font-size:13px;margin-bottom:12px">' +
+      '<label style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px">EMI per month (auto-deducted from next month)</label>' +
+      '<input id="prGaPlan" type="text" inputmode="numeric" autocomplete="off" placeholder="e.g. 1000" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')" ' +
+        'style="width:100%;box-sizing:border-box;border:1.5px solid #e2e8f0;border-radius:8px;padding:8px;font-size:13px;margin-bottom:12px">' +
+      '<label style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px">Reason</label>' +
+      '<input id="prGaReason" type="text" placeholder="e.g. Medical emergency" ' +
+        'style="width:100%;box-sizing:border-box;border:1.5px solid #e2e8f0;border-radius:8px;padding:8px;font-size:13px">' +
+      '<div id="prGaHint" style="font-size:12px;color:#dc2626;margin-top:8px"></div>' +
+      '<div style="display:flex;gap:10px;justify-content:flex-end;align-items:center;margin-top:14px;border-top:1px solid #f1f5f9;padding-top:12px">' +
+        '<button type="button" class="btn-secondary" onclick="prGiveAdvanceClose()">Cancel</button>' +
+        '<button type="button" class="btn-primary" onclick="prGiveAdvanceSave()">Give Advance</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(o);
+  setTimeout(function () { const e = document.getElementById('prGaEmp'); if (e) e.focus(); }, 50);
+}
+
+function prGiveAdvanceClose() {
+  const o = document.getElementById('prGiveAdvanceOverlay');
+  if (o) o.remove();
+}
+
+function prGiveAdvanceSave() {
+  const id = Number(document.getElementById('prGaEmp').value);
+  const given = prNum(document.getElementById('prGaGiven').value);
+  const plan = prNum(document.getElementById('prGaPlan').value);
+  const reason = document.getElementById('prGaReason').value.trim();
+  const hint = document.getElementById('prGaHint');
+  if (!given) { hint.textContent = 'Enter how much was given.'; return; }
+  if (!reason) { hint.textContent = 'Say why the advance was given.'; return; }
+  const row = PR_DATA.rows.find(r => r.id === id);
+  PR_TYPED.advanceGiven[id] = String(given);
+  PR_TYPED.advanceEmiPlan[id] = plan ? String(plan) : '';
+  PR_TYPED.advanceReason[id] = reason;
+  prSaveExtra();
+  prGiveAdvanceClose();
+  prRender();
+  showToast(plan
+    ? `Added ₹${prRs(given)} to ${row.name}'s CTC this month -- ₹${prRs(plan)}/month will cut itself starting next month.`
+    : `Added ₹${prRs(given)} to ${row.name}'s CTC this month. No EMI Plan set -- type Advance EMI by hand whichever month you want to recover it.`);
+}
+
 // Keep the banner in step while someone types, without redrawing the table.
 function prShowMissing() {
   const missing = PR_DATA.rows.filter(prAnyNeedsReason);
@@ -842,7 +918,7 @@ function prType(kind, id, value) {
     if (ctc) ctc.innerHTML = prCtc(row) ? prRs(prCtc(row)) : '<span class="pr-dim">—</span>';
   }
   const shown = prVisible();
-  const paid = shown.filter(x => prNum(PR_TYPED.basic[x.id]) > 0 || prExtra(x) > 0);
+  const paid = shown.filter(x => prNum(PR_TYPED.basic[x.id]) > 0 || prExtra(x) > 0 || prAdvanceGiven(x) > 0);
   const amt = document.querySelector('#prResult .pr-total-amt');
   const lbl = document.querySelector('#prResult .pr-total-label');
   if (amt) amt.textContent = '₹' + prRs(paid.reduce((s, x) => s + prCtc(x), 0));
@@ -893,8 +969,8 @@ function prExport() {
   lines.push('');
   lines.push(q(`${prMonthName(r.month)} — ${r.daysInMonth} days, ${r.weekOff.total} week offs ` +
     `(every Sunday plus the last Saturday). Payable days = P + PL + WO + bonus (same as TOTAL DAYS). ` +
-    `Monthly CTC = Basic / ${r.daysInMonth} x payable days + overtime + extra pay - WFH - absent - half day - advance EMI. ` +
-    `Advance Given does not change CTC by itself -- it only adds to the balance that future EMIs pay down.`));
+    `Monthly CTC = Basic / ${r.daysInMonth} x payable days + overtime + extra pay + advance given - WFH - absent - half day - advance EMI. ` +
+    `Advance Given is paid out through this same CTC the month it is given, and also adds to the balance that future EMIs pay down.`));
   if (shown.length !== r.rows.length) {
     // A partial sheet must say so, or it reads as the whole payroll.
     lines.push(q(`Filtered: ${shown.length} of ${r.rows.length} employees` +

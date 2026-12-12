@@ -138,6 +138,10 @@ function salPrintSlip() {
       `(${r.extraWorking.totalDayValue} × ₹${slipRs(rate)})`, r.extraWorking.amount],
     r.leave.bonus && ['Unused Paid Leave Bonus', `(1 × ₹${slipRs(rate)})`, r.leave.bonus],
     reg.amount && ['Extra Pay', reg.reason || 'No reason recorded on the Payroll Register', reg.amount],
+    // Paid out through this same payslip, the month it is given -- not a
+    // separate cash handover -- so it is summed into Gross Earnings like any
+    // other earning, not just a footnote below.
+    reg.advanceGiven && ['Advance Given', reg.advanceReason || 'No reason recorded on the Payroll Register', reg.advanceGiven],
   ].filter(Boolean);
 
   const deductions = [
@@ -266,7 +270,6 @@ function salPrintSlip() {
         <div class="words"><strong>Amount in Words:</strong> ${slipAmountInWords(netPayable)}.</div>
       </div>
 
-      ${reg.advanceGiven ? `<div class="note">Note: ₹${slipRs(reg.advanceGiven)} was given as a cash advance this month (${reg.advanceReason || 'no reason recorded'}) -- it is not included in the earnings above, only recorded against the balance below.</div>` : ''}
       ${reg.balance ? `<div class="note">Outstanding advance balance after this month: ₹${slipRs(reg.balance)}.</div>` : ''}
       ${needsAnswer ? `<div class="note warn">Note: ${needsAnswer} record(s) for this month could not be read and are not included above.</div>` : ''}
       ${extraNoReason ? `<div class="note warn">Note: ₹${slipRs(reg.amount)} of extra pay above has no reason recorded on the Payroll Register.</div>` : ''}
