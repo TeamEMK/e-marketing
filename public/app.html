@@ -660,6 +660,7 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       <div class="tab" id="apprTabWa" onclick="switchApprovalTab('wa',this)" style="display:none">📱 WhatsApp Tasks <span id="apprWaBadge" style="display:none;background:#25d366;color:#fff;font-size:10px;font-weight:700;padding:1px 7px;border-radius:10px;margin-left:4px">0</span></div>
       <div class="tab" id="apprTabPayment" onclick="switchApprovalTab('payment',this)" style="display:none">💳 Payment Approvals <span id="apprPaymentBadge" style="display:none;background:var(--accent);color:#fff;font-size:10px;font-weight:700;padding:1px 7px;border-radius:10px;margin-left:4px">0</span></div>
       <div class="tab" id="apprTabMdo" onclick="switchApprovalTab('mdo',this)" style="display:none">🧾 MDO Approvals</div>
+      <div class="tab" id="apprTabSalarySlip" onclick="switchApprovalTab('salaryslip',this)" style="display:none">💰 Salary Slip <span id="apprSalarySlipBadge" style="display:none;background:#d97706;color:#fff;font-size:10px;font-weight:700;padding:1px 7px;border-radius:10px;margin-left:4px">0</span></div>
       <div class="tab" id="apprTabInvIssue" onclick="switchApprovalTab('invissue',this)" style="display:none">📦 Equipment Issues <span id="apprInvIssueBadge" style="display:none;background:#ef4444;color:#fff;font-size:10px;font-weight:700;padding:1px 7px;border-radius:10px;margin-left:4px">0</span></div>
     </div>
 
@@ -733,6 +734,14 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       <!-- data-react: the list is a React page (frontend/src/pages/MdoApprovals.jsx), mounted by loadMdoApprovals(). -->
       <div id="mdoTasksList" data-react="1" style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden">
         <div style="padding:24px;text-align:center;color:#94a3b8;font-size:13px">Loading...</div>
+      </div>
+    </div>
+
+    <!-- Salary Slip Approvals panel (Simran Gurnani / admin only) -->
+    <div id="salarySlipApprovalsPanel" style="display:none">
+      <!-- data-react: the list is a React page (frontend/src/pages/SalarySlipApprovals.jsx), mounted by loadSalarySlipApprovals(). -->
+      <div id="salarySlipApprovalsContent" data-react="1" style="background:#fff;border-radius:12px;border:1px solid #e2e8f0;overflow:hidden">
+        <div class="empty">Loading…</div>
       </div>
     </div>
 
@@ -4226,6 +4235,7 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
 <script src="/js/portal.js?v=20261121a"></script>
 <script src="/js/payments.js?v=20261121a"></script>
 <script src="/js/mdo.js?v=20261201b"></script>
+<script src="/js/salary-approvals.js?v=20261214"></script>
 <!-- ⚠️ notify.js MUST load before meetings.js. meetings.js ends by calling
      init(), and init() calls ntMaybeOpen() — loading it later leaves that
      name undefined, and init()'s own catch turns the ReferenceError into a

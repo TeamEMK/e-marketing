@@ -12,6 +12,11 @@
 
 let SAL_EMPLOYEES = null;        // loaded once, on the first open
 let SAL_LAST = null;             // the last result, for Copy
+// Download used to be one click for anyone who could reach this page at all.
+// Since 2026-12-14 that still holds for an admin, but everyone else has to
+// ask Simran Gurnani first (Approvals → Salary Slip) — 'none' | 'pending' |
+// 'approved' | 'rejected', per the employee+month on screen right now.
+let SAL_SLIP_STATUS = 'none';
 
 const salEsc = s => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -85,7 +90,38 @@ async function salCalculate() {
   r.registerExtra = (typeof prExtraFor === 'function') ? prExtraFor(empId, r.month) : { amount: 0, reason: '', advance: 0, advanceGiven: 0 };
   r.registerExtra.balance = (typeof prAdvanceBalanceAsOf === 'function') ? prAdvanceBalanceAsOf(empId, r.month) : 0;
   SAL_LAST = r;
+
+  // An admin downloads straight away, same as always — only everyone else's
+  // slip is gated behind Simran's approval, so only they need this lookup.
+  SAL_SLIP_STATUS = 'none';
+  if (ME && ME.role !== 'admin') {
+    try {
+      const s = await api(`/api/salary/slip-request-status?employeeId=${empId}&month=${ym}`);
+      if (s && s.status) SAL_SLIP_STATUS = s.status;
+    } catch (e) { /* render with 'none' — the Request button still works */ }
+  }
   salRender(r);
+}
+
+// Ask Simran Gurnani to allow this employee's slip for this month to be
+// downloaded. Re-requesting after a rejection is allowed — it just files a
+// fresh pending row (backend/routes/salary-slip-requests.js).
+async function salRequestSlip() {
+  if (!SAL_LAST) return;
+  const empId = Number(document.getElementById('salEmp').value);
+  const ym = String(document.getElementById('salMonth').value || '');
+  const btn = document.getElementById('salSlipActionBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+  try {
+    const r = await api('/api/salary/slip-request', 'POST', { employeeId: empId, month: ym });
+    if (r && r.error) { showToast(r.error, 'error'); if (btn) btn.disabled = false; return; }
+    SAL_SLIP_STATUS = r.status || 'pending';
+    showToast(SAL_SLIP_STATUS === 'approved' ? '✅ Already approved' : '📨 Sent to Simran Gurnani for approval');
+    salRender(SAL_LAST);
+  } catch (e) {
+    showToast('Error: ' + e.message, 'error');
+    if (btn) { btn.disabled = false; btn.textContent = '🔒 Request salary slip'; }
+  }
 }
 
 // The Salary Calculator's own net salary covers leave/WFH/overtime only --
@@ -195,9 +231,22 @@ function salRender(r) {
       <ul>${needs.map(i => `<li>${i.date ? salDay(i.date) + ' — ' : ''}${salEsc(i.reason)}${i.record && i.record.id ? ` <span class="sal-why">(request #${i.record.id})</span>` : ''}</li>`).join('')}</ul></div>`;
   }
 
+  // Admin: straight to the PDF, as always. Anyone else needs Simran's
+  // approval first — 'approved' behaves exactly like an admin from here on,
+  // 'pending' shows no button at all (there is nothing to click), and
+  // 'none'/'rejected' offer Request instead of Download.
+  const isAdmin = ME && ME.role === 'admin';
+  let slipAction;
+  if (isAdmin || SAL_SLIP_STATUS === 'approved') {
+    slipAction = `<button class="btn-primary" onclick="salPrintSlip()">⬇ Download salary slip (PDF)</button>`;
+  } else if (SAL_SLIP_STATUS === 'pending') {
+    slipAction = `<span class="sal-note" style="padding:9px 14px">⏳ Waiting for Simran Gurnani's approval</span>`;
+  } else {
+    slipAction = `<button class="btn-primary" id="salSlipActionBtn" onclick="salRequestSlip()">🔒 Request salary slip</button>`;
+  }
   html += `<div class="sal-actions">
     <button class="btn-secondary" onclick="salCopy()">📋 Copy this breakdown</button>
-    <button class="btn-primary" onclick="salPrintSlip()">⬇ Download salary slip (PDF)</button>
+    ${slipAction}
   </div>`;
   html += `</div>`;
   out.innerHTML = html;

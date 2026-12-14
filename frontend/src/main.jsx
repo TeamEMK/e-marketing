@@ -31,6 +31,7 @@ const PAGES = {
   transfers: lazy(() => import('./pages/TransferApprovals.jsx')),
   payapprovals: lazy(() => import('./pages/PaymentApprovals.jsx')),
   mdoapprovals: lazy(() => import('./pages/MdoApprovals.jsx')),
+  salaryslipapprovals: lazy(() => import('./pages/SalarySlipApprovals.jsx')),
   invissues: lazy(() => import('./pages/InvIssueApprovals.jsx')),
   profile: lazy(() => import('./pages/Profile.jsx')),
   dmsclients: lazy(() => import('./pages/Dms.jsx').then(m => ({ default: m.DmsClients }))),

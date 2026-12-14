@@ -255,6 +255,8 @@ function switchApprovalTab(tab, el) {
   if (payPanel) payPanel.style.display = tab==='payment' ? 'block' : 'none';
   const mdoPanel = document.getElementById('mdoApprovalsPanel');
   if (mdoPanel) mdoPanel.style.display = tab==='mdo' ? 'block' : 'none';
+  const salarySlipPanel = document.getElementById('salarySlipApprovalsPanel');
+  if (salarySlipPanel) salarySlipPanel.style.display = tab==='salaryslip' ? 'block' : 'none';
   const invIssuePanel = document.getElementById('invIssueApprovalsPanel');
   if (invIssuePanel) invIssuePanel.style.display = tab==='invissue' ? 'block' : 'none';
   if (tab==='invissue') loadInvIssueApprovals();
@@ -263,6 +265,7 @@ function switchApprovalTab(tab, el) {
   if (tab==='wa') loadWaDelegations();
   if (tab==='payment') loadPaymentApprovals();
   if (tab==='mdo') loadMdoApprovals();
+  if (tab==='salaryslip') loadSalarySlipApprovals();
 }
 
 let APPR_REACT = null;   // fn(list) from the React list
@@ -287,6 +290,11 @@ async function loadApprovals() {
   // MDO Approvals tab — Purvi Saini only
   if (ME.canReviewMdoTasks) {
     apprShowTab('mdo', 'apprTabMdo');
+  }
+  // Salary Slip Approvals tab — Simran Gurnani or an admin only
+  if (ME.canReviewSalarySlipRequests) {
+    apprShowTab('salaryslip', 'apprTabSalarySlip');
+    loadSalarySlipApprovals();
   }
   // Equipment Issues tab — whoever can approve a reported fault
   if (invIsIssueApprover()) {

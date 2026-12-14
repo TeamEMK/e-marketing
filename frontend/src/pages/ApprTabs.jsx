@@ -1,7 +1,7 @@
-// Approvals → the tabs (Task / Transfer / Leave / WhatsApp / Payment / MDO / Equipment
-// Issues) with their count badges, drawn into #apprTabsRoot (the .appr-tabs row).
-// core.js hands over through apprTabsSetReact
-//   { active, show: { transfer, wa, payment, mdo, invissue }, badges: { <badge id>: count } }
+// Approvals → the tabs (Task / Transfer / Leave / WhatsApp / Payment / MDO / Salary
+// Slip / Equipment Issues) with their count badges, drawn into #apprTabsRoot (the
+// .appr-tabs row). core.js hands over through apprTabsSetReact
+//   { active, show: { transfer, wa, payment, mdo, salaryslip, invissue }, badges: { <badge id>: count } }
 // — loadApprovals shows the tabs a person may use (apprShowTab), switchApprovalTab sets
 // active (and still shows the panels), setApprovalTabBadge and the payment badge set counts.
 // A tab's display and a badge's display are set with the same DOM calls as before
@@ -17,6 +17,7 @@ const TABS = [
   { key: 'wa', id: 'apprTabWa', label: '📱 WhatsApp Tasks', badge: 'apprWaBadge', bg: '#25d366', hidden: true },
   { key: 'payment', id: 'apprTabPayment', label: '💳 Payment Approvals', badge: 'apprPaymentBadge', bg: 'var(--accent)', hidden: true },
   { key: 'mdo', id: 'apprTabMdo', label: '🧾 MDO Approvals', hidden: true },
+  { key: 'salaryslip', id: 'apprTabSalarySlip', label: '💰 Salary Slip', badge: 'apprSalarySlipBadge', bg: '#d97706', hidden: true },
   { key: 'invissue', id: 'apprTabInvIssue', label: '📦 Equipment Issues', badge: 'apprInvIssueBadge', bg: '#ef4444', hidden: true },
 ];
 

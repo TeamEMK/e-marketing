@@ -2364,6 +2364,10 @@ app.get('/api/me', requireAuth, async (req, res) => {
       // page makes the same check (canSeeSalary), so this only hides a page
       // that would refuse to load anyway.
       rows[0].canSeeSalary = await canSeeSalary(req.session);
+      // Approvals → Salary Slip tab: Simran Gurnani (the fixed approver, same
+      // id Extra Working escalates to) or an admin — nobody else files a
+      // decision an admin's own download never needed in the first place.
+      rows[0].canReviewSalarySlipRequests = req.session.role === 'admin' || Number(req.session.userId) === LEAVE_OVERSEER_ID;
     } catch (e) {
       rows[0].canApprovePayments = false;
       rows[0].canReviewMdoTasks  = false; rows[0].canViewCreditCards = false;
@@ -2372,6 +2376,7 @@ app.get('/api/me', requireAuth, async (req, res) => {
       rows[0].canViewBillingName = false;
       rows[0].canManageInvoices  = false;
       rows[0].canSeeEmkCredentials = false;
+      rows[0].canReviewSalarySlipRequests = false;
       rows[0].canSeeSalary = false;
     }
     try {
@@ -12750,6 +12755,18 @@ require('./backend/routes/salary')(app, {
   db,
   requireAuth,
   canSeeSalary,
+});
+
+// Salary slip download, gated behind Simran Gurnani's approval for everyone
+// but an admin (2026-12-14). approverId reuses LEAVE_OVERSEER_ID -- she is
+// already the one Extra Working escalates to, same person here.
+require('./backend/routes/salary-slip-requests')(app, {
+  db,
+  requireAuth,
+  canSeeSalary,
+  approverId: LEAVE_OVERSEER_ID,
+  sendMail,
+  waTextToEmailHtml,
 });
 
 // Leave & WFH Policy — everyone signs it once (routes/leave-policy.js).
