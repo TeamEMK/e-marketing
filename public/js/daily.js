@@ -803,9 +803,9 @@ function dtCheckRows(raw, entryDate){
       const dtype = String(row.dtype || '').trim();
       const qty = parseInt(row.qty) || 0;
       const link = String(row.link || '').trim();
-      if (!['static', 'video', 'carousel'].includes(dtype) || qty <= 0 || !link) {
-        dtLogClientEvent(entryDate, 'row_validation_error', 'Each row needs a Type, Quantity (>0) and Drive Link');
-        showToast('Each row needs a Type, Quantity (>0) and Drive Link','error');
+      if (!['static', 'video', 'carousel'].includes(dtype) || qty <= 0) {
+        dtLogClientEvent(entryDate, 'row_validation_error', 'Each row needs a Type and Quantity (>0)');
+        showToast('Each row needs a Type and Quantity (>0)','error');
         return null;
       }
       Object.assign(outRow, { dtype, qty, link });

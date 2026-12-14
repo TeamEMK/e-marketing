@@ -238,7 +238,7 @@ export default function DtForm() {
               {showDesign ? <>
                 <th ref={css('width:110px')}>Type</th>
                 <th ref={css('width:80px')}>Qty</th>
-                <th>Drive Link</th>
+                <th>Drive Link (optional)</th>
               </> : null}
               <th ref={css('width:72px')}>Dup</th>
               <th ref={css('width:72px')}>Del</th>

@@ -9574,10 +9574,10 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
       if (isDesign) {
         designType = String(r.design_type || '').trim().toLowerCase();
         designQty = parseInt(r.design_qty, 10) || 0;
-        designLink = String(r.design_link || '').trim();
-        if (!['static', 'video', 'carousel'].includes(designType) || designQty <= 0 || !designLink) {
-          logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'validation_error', message: 'Each row needs a Type, Quantity (>0) and Drive Link', rowCount: rows.length });
-          return res.status(400).json({ error: 'Each row needs a Type, Quantity (>0) and Drive Link.' });
+        designLink = String(r.design_link || '').trim() || null;
+        if (!['static', 'video', 'carousel'].includes(designType) || designQty <= 0) {
+          logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'validation_error', message: 'Each row needs a Type and Quantity (>0)', rowCount: rows.length });
+          return res.status(400).json({ error: 'Each row needs a Type and Quantity (>0).' });
         }
         designTotals[designType] += designQty;
       }
