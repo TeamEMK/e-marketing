@@ -204,16 +204,19 @@ const PERM_TREE = [
     actions: [{ key: 'cc_edit', label: 'Upload & edit' }],
     adminActions: [{ key: 'cc_admin', label: 'Delete' }] },
   // Salary Calculator + Payroll Register + Attendance Register, one flag for
-  // all three (2026-12-12). Every admin, and Naman specifically (hardcoded,
-  // server.js SALARY_VIEWER_IDS), has it regardless of what is set here — the
-  // same shape as canViewCreditCards. This row is for granting it to someone
-  // who is NEITHER: the level comes from its own grantKey, salary_view,
-  // checked by canSeeSalary() on every route behind these three pages.
+  // all three. Naman specifically (hardcoded, server.js SALARY_VIEWER_IDS)
+  // has it regardless of what is set here. Unlike every other row in this
+  // tree, an admin does NOT get this one for free (reversed 2026-12-14,
+  // canSeeSalary() in server.js) — adminMustGrant says so, which is why
+  // loadUserPerms()/_accPanelView() still surface this one row even on an
+  // admin's otherwise-blank "Full Access" panel. The level comes from its
+  // own grantKey, salary_view, checked by canSeeSalary() on every route
+  // behind these three pages.
   // readOnly: every typed figure (basic salary, advance, extra pay) stays in
   // the browser's own localStorage and is never sent to the server, so there
   // is nothing here for an Editor/Admin tier to grant — View is the whole
   // permission.
-  { page: 'salary',       label: 'Salary & Payroll', icon: '💰', enforced: true, readOnly: true, grantKey: 'salary_view',
+  { page: 'salary',       label: 'Salary & Payroll', icon: '💰', enforced: true, readOnly: true, grantKey: 'salary_view', adminMustGrant: true,
     note: 'Payroll Register, Salary Calculator (My Salary and Team Salary both) and Attendance Register together. Naman always has this regardless of what is set here; an admin needs this grant too, same as anyone else, since 2026-12-14.',
     actions: [] },
   // `grantable:false`: its real gate lives outside this panel, so the dropdown
@@ -343,24 +346,30 @@ function _accPanelView(userId) {
     isMe: !!(ME && String(ME.id) === String(userId)),
     dirty: accIsDirty(userId), saving: !!_accSaving[userId], status: _accStatus[userId] || null,
   };
-  if (role === 'admin') return { ...base, admin: true };
   const perms = _accPerms[userId] || { pages: [], actions: [] };
   const depts = [...new Set(_accUsers.map(x => x.department || '').filter(Boolean))].sort();
-  return { ...base, admin: false, rows: PERM_TREE.map(pg => {
-    const lvl = accLevelOf(perms, pg), dim = lvl === 'none';
-    return {
-      page: pg.page, icon: pg.icon, label: pg.label, note: pg.note || '', lvl, dim, locked: !!pg.locked, readOnly: !!pg.readOnly,
-      showWarn: !pg.enforced && pg.grantable !== false && !pg.locked && !pg.readOnly,
-      levels: ACC_LEVELS.filter(l => !(pg.readOnly && l.key === 'edit') && !(l.key === 'admin' && !(pg.adminActions || []).length))
-        .map(l => ({ value: l.key, label: l.label })),
-      clients: pg.page === 'clients' && !dim ? {
-        first: u.cm_priority_dept || '', depts,
-        billing: (perms.actions || []).includes('billing_name'),
-        crm: (perms.actions || []).includes('crm_clients'),
-        add: (perms.actions || []).includes('add_clients'),
-      } : null,
-    };
-  }) };
+  // Admin bypasses canSee()/canDo() for almost everything, so most rows would
+  // be a lie here — except adminMustGrant ones (salary: canSeeSalary() does
+  // NOT bypass for admin, since 2026-12-14), which still need to be
+  // toggleable, so AccessMatrix.jsx gets those few rows even on an otherwise
+  // blank "Full Access" panel.
+  if (role === 'admin') return { ...base, admin: true, rows: PERM_TREE.filter(pg => pg.adminMustGrant).map(pg => accRowView(pg, perms, u, depts)) };
+  return { ...base, admin: false, rows: PERM_TREE.map(pg => accRowView(pg, perms, u, depts)) };
+}
+function accRowView(pg, perms, u, depts) {
+  const lvl = accLevelOf(perms, pg), dim = lvl === 'none';
+  return {
+    page: pg.page, icon: pg.icon, label: pg.label, note: pg.note || '', lvl, dim, locked: !!pg.locked, readOnly: !!pg.readOnly,
+    showWarn: !pg.enforced && pg.grantable !== false && !pg.locked && !pg.readOnly,
+    levels: ACC_LEVELS.filter(l => !(pg.readOnly && l.key === 'edit') && !(l.key === 'admin' && !(pg.adminActions || []).length))
+      .map(l => ({ value: l.key, label: l.label })),
+    clients: pg.page === 'clients' && !dim ? {
+      first: u.cm_priority_dept || '', depts,
+      billing: (perms.actions || []).includes('billing_name'),
+      crm: (perms.actions || []).includes('crm_clients'),
+      add: (perms.actions || []).includes('add_clients'),
+    } : null,
+  };
 }
 
 async function renderAccessMatrix() {
@@ -512,22 +521,49 @@ function loadUserPerms(userId) {
   const panel = document.getElementById('accPermPanel');
   if (!u || !panel) return;
 
-  // Admin bypasses canSee()/canDo() entirely, so per-feature rows would be a
-  // lie. The role dropdown still shows, so an admin can be demoted from here.
+  // Admin bypasses canSee()/canDo() for almost everything, so most per-feature
+  // rows would be a lie here. But a row can opt out with adminMustGrant
+  // (salary — canSeeSalary() does NOT bypass for admin, since 2026-12-14) and
+  // still needs to be toggleable even for an admin, so those rows are built
+  // the same way as the normal panel below and appended under the notice.
+  // The role dropdown still shows, so an admin can also be demoted from here.
   if (_accRoles[userId] === 'admin') {
+    const adminPerms = _accPerms[userId] || { pages: [], actions: [] };
+    const adminRows = accRowsHtml(PERM_TREE.filter(pg => pg.adminMustGrant), adminPerms, u, userId);
     panel.innerHTML = accPanelHeaderHtml(u) + `
-      <div style="padding:48px;text-align:center;color:#64748b">
-        <div style="font-size:48px;margin-bottom:14px">🔓</div>
+      <div style="padding:32px 20px 8px;text-align:center;color:#64748b">
+        <div style="font-size:40px;margin-bottom:10px">🔓</div>
         <div style="font-size:15px;font-weight:600;color:#1e293b;margin-bottom:8px">Full Access</div>
-        <div style="font-size:13px">Admin can reach every feature. Change the role above to set per-feature access.</div>
-      </div>`;
+        <div style="font-size:13px">Admin can reach every feature${adminRows ? ' except what\'s listed below' : ''}. Change the role above to set per-feature access.</div>
+      </div>
+      ${adminRows ? `<div style="overflow-y:auto;max-height:calc(100vh - 420px)">${adminRows}</div>` : ''}`;
     accSyncDirty(userId);
     return;
   }
 
   const perms = _accPerms[userId] || { pages: [], actions: [] };
 
-  const rows = PERM_TREE.map(pg => {
+  const rows = accRowsHtml(PERM_TREE, perms, u, userId);
+
+  panel.innerHTML = accPanelHeaderHtml(u) + `
+    <div style="padding:9px 20px;border-bottom:1px solid #e2e8f0;background:#f8fafc;font-size:11px;color:#475569;line-height:1.6">
+      <strong style="color:#0f172a">No Access</strong> hides the feature ·
+      <strong style="color:#0f172a">View</strong> shows it read-only ·
+      <strong style="color:#0f172a">Editor</strong> allows changes.
+      <span style="display:inline-flex;align-items:center;gap:5px;margin-left:2px">
+        <span class="acc-warn" style="cursor:default">!</span>
+        marks a page where the choice is saved but the API does not check it yet.
+      </span>
+    </div>
+    <div style="overflow-y:auto;max-height:calc(100vh - 320px)">${rows}</div>`;
+  accSyncDirty(userId);
+}
+
+// Shared by the normal panel and the admin panel's adminMustGrant exception
+// rows — same row markup either way, just a different (possibly filtered)
+// list of PERM_TREE entries.
+function accRowsHtml(pgs, perms, u, userId) {
+  return pgs.map(pg => {
     const lvl = accLevelOf(perms, pg);
     // A page with nothing to edit should not offer Editor. Compliance, for one,
     // is three GET routes and no writes at all — the synthetic edit_<page> key
@@ -565,19 +601,6 @@ function loadUserPerms(userId) {
       </div>
     </div>`;
   }).join('');
-
-  panel.innerHTML = accPanelHeaderHtml(u) + `
-    <div style="padding:9px 20px;border-bottom:1px solid #e2e8f0;background:#f8fafc;font-size:11px;color:#475569;line-height:1.6">
-      <strong style="color:#0f172a">No Access</strong> hides the feature ·
-      <strong style="color:#0f172a">View</strong> shows it read-only ·
-      <strong style="color:#0f172a">Editor</strong> allows changes.
-      <span style="display:inline-flex;align-items:center;gap:5px;margin-left:2px">
-        <span class="acc-warn" style="cursor:default">!</span>
-        marks a page where the choice is saved but the API does not check it yet.
-      </span>
-    </div>
-    <div style="overflow-y:auto;max-height:calc(100vh - 320px)">${rows}</div>`;
-  accSyncDirty(userId);
 }
 
 // Client Master: which department's clients this person sees at the top of

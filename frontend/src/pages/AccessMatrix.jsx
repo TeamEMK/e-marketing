@@ -106,13 +106,22 @@ function Row({ userId, r }) {
 
 function Panel({ p }) {
   if (p.admin) {
+    // p.rows here is only the adminMustGrant exceptions (salary —
+    // canSeeSalary() does not bypass for admin, since 2026-12-14), never the
+    // full tree; most pages really are unconditional for an admin.
+    const hasRows = p.rows && p.rows.length;
     return <>
       <Header p={p} />
-      <div ref={css('padding:48px;text-align:center;color:#64748b')}>
-        <div ref={css('font-size:48px;margin-bottom:14px')}>🔓</div>
+      <div ref={css('padding:32px 20px 8px;text-align:center;color:#64748b')}>
+        <div ref={css('font-size:40px;margin-bottom:10px')}>🔓</div>
         <div ref={css('font-size:15px;font-weight:600;color:#1e293b;margin-bottom:8px')}>Full Access</div>
-        <div ref={css('font-size:13px')}>Admin can reach every feature. Change the role above to set per-feature access.</div>
+        <div ref={css('font-size:13px')}>{`Admin can reach every feature${hasRows ? " except what's listed below" : ''}. Change the role above to set per-feature access.`}</div>
       </div>
+      {hasRows ? (
+        <div ref={css('overflow-y:auto;max-height:calc(100vh - 420px)')}>
+          {p.rows.map(r => <Row key={p.id + '|' + r.page} userId={p.id} r={r} />)}
+        </div>
+      ) : null}
     </>;
   }
   return <>
