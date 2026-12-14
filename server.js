@@ -4442,17 +4442,32 @@ app.put('/api/profile', requireAuth, async (req, res) => {
     if (emailChanged && !currentPassword) {
       return res.status(400).json({ error: 'Enter your current password to change your login email' });
     }
+    // Birthday and Joining Date: admin only (2026-12-14, the user's own ask).
+    // Everyone else keeps whatever is already on record no matter what this
+    // request sends — the Profile page's own fields are read-only for them,
+    // but this is the real gate: a direct call here must not get around it.
+    const isAdmin = req.session.role === 'admin';
+    let bdayVal = birthday || null, joinVal = joining_date || null;
+    if (!isAdmin) {
+      const [[existing]] = await db.query(
+        `SELECT DATE_FORMAT(birthday,'%Y-%m-%d') AS birthday, DATE_FORMAT(joining_date,'%Y-%m-%d') AS joining_date FROM users WHERE id=?`, [uid]);
+      bdayVal = existing?.birthday || null;
+      joinVal = existing?.joining_date || null;
+    }
     if (currentPassword) {
       const [rows] = await db.query('SELECT password FROM users WHERE id=?', [uid]);
       if (!bcrypt.compareSync(currentPassword, rows[0].password)) return res.status(400).json({ error: 'Current password is incorrect' });
-      if (newPassword) await db.query('UPDATE users SET name=?,email=?,notification_email=?,phone=?,birthday=?,joining_date=?,password=? WHERE id=?', [name,email,notification_email||'',phone||null,birthday||null,joining_date||null,bcrypt.hashSync(newPassword,10),uid]);
-      else await db.query('UPDATE users SET name=?,email=?,notification_email=?,phone=?,birthday=?,joining_date=? WHERE id=?', [name,email,notification_email||'',phone||null,birthday||null,joining_date||null,uid]);
+      if (newPassword) await db.query('UPDATE users SET name=?,email=?,notification_email=?,phone=?,birthday=?,joining_date=?,password=? WHERE id=?', [name,email,notification_email||'',phone||null,bdayVal,joinVal,bcrypt.hashSync(newPassword,10),uid]);
+      else await db.query('UPDATE users SET name=?,email=?,notification_email=?,phone=?,birthday=?,joining_date=? WHERE id=?', [name,email,notification_email||'',phone||null,bdayVal,joinVal,uid]);
     } else {
-      await db.query('UPDATE users SET name=?,email=?,notification_email=?,phone=?,birthday=?,joining_date=? WHERE id=?', [name,email,notification_email||'',phone||null,birthday||null,joining_date||null,uid]);
+      await db.query('UPDATE users SET name=?,email=?,notification_email=?,phone=?,birthday=?,joining_date=? WHERE id=?', [name,email,notification_email||'',phone||null,bdayVal,joinVal,uid]);
     }
     if (profileImage !== undefined) await db.query('UPDATE users SET profile_image=? WHERE id=?', [profileImage||null, uid]);
     req.session.name = name;
-    res.json({ success: true });
+    // Echo back what was actually stored for birthday/joining_date, not what
+    // was sent — a non-admin's request may have asked for a change that was
+    // silently ignored above, and the client must sync to the real value.
+    res.json({ success: true, birthday: bdayVal, joining_date: joinVal });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 

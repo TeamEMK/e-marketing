@@ -58,6 +58,7 @@ export default function Profile() {
   }, []);
 
   const user = me() || {};
+  const isAdmin = user.role === 'admin';
   const shownName = user.name || form.name;
   const img = user.profile_image;
   const field = key => ({ value: form[key], onChange: e => setForm(f => ({ ...f, [key]: e.target.value })) });
@@ -83,8 +84,12 @@ export default function Profile() {
     const r = await api('/api/profile', 'PUT', body);
     if (r.error) { setMsg({ ok: '', err: r.error }); return; }
     setMsg({ ok: 'Profile updated!', err: '' });
+    // birthday/joining_date come back from the response, not body: a
+    // non-admin's attempt at either is silently ignored server-side, and the
+    // response says what is actually on record now.
+    setForm(f => ({ ...f, birthday: r.birthday || '', joining_date: r.joining_date || '' }));
     const u = me();
-    if (u) Object.assign(u, { name: body.name, phone: body.phone, notification_email: body.notification_email, birthday: body.birthday, joining_date: body.joining_date });
+    if (u) Object.assign(u, { name: body.name, phone: body.phone, notification_email: body.notification_email, birthday: r.birthday, joining_date: r.joining_date });
     const side = document.getElementById('sidebarName');
     if (side) side.textContent = body.name;
     if (u && !u.profile_image) legacy('setAvatarDisplay', null, initialsOf(body.name));
@@ -156,8 +161,14 @@ export default function Profile() {
       </div>
       <div className="form-group"><label>Phone Number</label><input type="tel" placeholder="Enter phone number" {...field('phone')} /></div>
       <div className="form-row">
-        <div className="form-group"><label>Birthday</label><input type="date" {...field('birthday')} /></div>
-        <div className="form-group"><label>Joining Date</label><input type="date" {...field('joining_date')} /></div>
+        <div className="form-group">
+          <label>Birthday {!isAdmin ? <span ref={css(HINT)}>(admin only)</span> : null}</label>
+          <input type="date" {...field('birthday')} disabled={!isAdmin} />
+        </div>
+        <div className="form-group">
+          <label>Joining Date {!isAdmin ? <span ref={css(HINT)}>(admin only)</span> : null}</label>
+          <input type="date" {...field('joining_date')} disabled={!isAdmin} />
+        </div>
       </div>
       {/* A bare switch with no visible text, at the user's request; aria-label names it for screen readers. */}
       {ew ? (
