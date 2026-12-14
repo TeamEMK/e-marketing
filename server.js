@@ -9407,7 +9407,11 @@ app.get('/api/daily-tasks/status', requireAuth, async (req, res) => {
        FROM daily_tasks WHERE user_id=? AND entry_date=?`,
       [req.session.userId, date]
     );
-    res.json({ submitted: cnt > 0, date, submitted_at: cnt > 0 ? submitted_at : null });
+    // isWfhOn is defined further down the file but hoisted (function
+    // declaration), so it is callable here even though this route is defined
+    // first — same reuse the WFH-report-to-HOD email below already makes.
+    const isWfh = await isWfhOn(req.session.userId, date);
+    res.json({ submitted: cnt > 0, date, submitted_at: cnt > 0 ? submitted_at : null, isWfh });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -9544,6 +9548,27 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'You have already submitted for this date. Editing is not allowed.' });
     }
 
+    // Work from home that day needs 3 to 5 work-image attachments too (the
+    // user's own ask, 2026-12-14) — checked before the rows are written, so a
+    // missing or short set of images never lands as a submission with
+    // nothing to show for the day it describes. isWfhOn counts a pending
+    // request as well as an approved one, same reasoning as the WFH-report
+    // email further down: WFH is routinely filed late.
+    let wfhAttachments = null;
+    if (await isWfhOn(req.session.userId, entry_date)) {
+      const wfhIds = [...new Set((Array.isArray(req.body.attachments) ? req.body.attachments : [])
+        .map(a => String((a && a.id) || a || '').trim()).filter(Boolean))];
+      if (wfhIds.length < WFH_IMG_MIN_FILES || wfhIds.length > WFH_IMG_MAX_FILES) {
+        logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'wfh_images_required', message: `Work from home needs ${WFH_IMG_MIN_FILES} to ${WFH_IMG_MAX_FILES} work images (got ${wfhIds.length})`, rowCount: rows.length });
+        return res.status(400).json({ error: `Attach ${WFH_IMG_MIN_FILES} to ${WFH_IMG_MAX_FILES} work images — you are on work from home today.` });
+      }
+      try { wfhAttachments = await wfhImgCheckAttachments(wfhIds, req.session.userId); }
+      catch (e) {
+        logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'wfh_images_invalid', message: e.message, rowCount: rows.length });
+        return res.status(400).json({ error: e.message });
+      }
+    }
+
     // Bulk insert
     await db.query(
       hasClientId
@@ -9551,6 +9576,17 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
         : `INSERT INTO daily_tasks (user_id, entry_date, client_name, department, description, duration_min) VALUES ?`,
       [hasClientId ? cleanRows : cleanRows.map(r => r.slice(0, 6))]
     );
+
+    if (wfhAttachments) {
+      try {
+        if (await ensureDailyTaskWfhImagesTable()) {
+          await db.query(
+            `INSERT INTO daily_task_wfh_images (user_id, entry_date, attachments_json) VALUES (?,?,?)`,
+            [req.session.userId, entry_date, JSON.stringify(wfhAttachments)]
+          );
+        }
+      } catch (e) { console.error('daily_task_wfh_images insert:', e.message); }
+    }
 
     // Confirmation now goes by EMAIL only — the WhatsApp DM has been retired.
     // Email confirmation (to the submitter's notification/login email).
@@ -12048,6 +12084,113 @@ async function isWfhOn(userId, dateStr) {
     }
     return false;
   } catch (e) { return false; }
+}
+
+// ── WFH work-image proof (Daily Task, 2026-12-14) ──────────────────────────
+// Anyone filing Daily Task for a day isWfhOn() says they are on work from
+// home for must also attach 3 to 5 work images — the user's own ask, same
+// shape as Extra Working's proof files (dmsInitiateResumableUpload, a
+// resumable upload in two steps) but its own Drive folder and images only,
+// no PDF: this is a photo of work done, not a document.
+const WFH_IMG_FOLDER_ID = process.env.WFH_IMAGES_FOLDER_ID || '156YZRFVigVae-bTlSv0FcUvzDv7zOCEZ';
+const WFH_IMG_TYPES = { 'image/jpeg': ['jpg', 'jpeg'], 'image/png': ['png'] };
+const WFH_IMG_MIN_FILES = 3, WFH_IMG_MAX_FILES = 5;
+
+function wfhImgFileType(name, mimeType) {
+  const ext = String(name || '').split('.').pop().toLowerCase();
+  const mime = String(mimeType || '').toLowerCase();
+  return WFH_IMG_TYPES[mime] && WFH_IMG_TYPES[mime].includes(ext) ? mime : null;
+}
+
+// Step 1: a Drive resumable-upload session in the WFH images folder, same
+// shape as /api/extra-working/upload-session.
+app.post('/api/wfh-work-images/upload-session', requireAuth, async (req, res) => {
+  try {
+    const { name, mimeType, size } = req.body || {};
+    const type = wfhImgFileType(name, mimeType);
+    if (!type) return res.status(400).json({ error: 'Only JPG or PNG images can be attached.' });
+    const bytes = Number(size);
+    if (!(bytes > 0)) return res.status(400).json({ error: 'This file is empty.' });
+    const [[me]] = await db.query('SELECT name FROM users WHERE id=?', [req.session.userId]);
+    const picked = String(name).replace(/[\\/]/g, '_').trim().slice(0, 150);
+    const today = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+    const uploadUrl = await dmsInitiateResumableUpload(`${today} - ${me ? me.name : 'User'} - ${picked}`, type, bytes, WFH_IMG_FOLDER_ID, {
+      appProperties: { wfhImgUploadedBy: String(req.session.userId), wfhImgName: ewCutBytes(picked, 100) },
+    });
+    res.json({ success: true, uploadUrl });
+  } catch (err) { res.status(500).json({ error: 'Could not start the upload: ' + err.message }); }
+});
+
+// Step 2: one chunk of the file — identical to /api/extra-working/upload-chunk,
+// just a separate route so the two features' traffic is never confused.
+app.post('/api/wfh-work-images/upload-chunk', requireAuth, express.raw({ type: () => true, limit: '6mb' }), async (req, res) => {
+  try {
+    const uploadUrl = String(req.query.uploadUrl || '');
+    const contentRange = req.headers['content-range'];
+    if (!uploadUrl || !contentRange) return res.status(400).json({ error: 'uploadUrl and Content-Range required' });
+    let ok = false;
+    try { const u = new URL(uploadUrl); ok = u.protocol === 'https:' && u.hostname === 'www.googleapis.com' && u.pathname.startsWith('/upload/drive/'); } catch (e) {}
+    if (!ok) return res.status(400).json({ error: 'Invalid upload session URL' });
+    const chunk = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || '');
+    const driveRes = await fetch(uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Range': contentRange, 'Content-Length': String(chunk.length) },
+      body: chunk,
+      redirect: 'manual',
+    });
+    if (driveRes.status === 308) return res.status(308).json({ incomplete: true, range: driveRes.headers.get('range') || null });
+    const text = await driveRes.text();
+    if (!driveRes.ok) return res.status(driveRes.status).json({ error: text || `Upload failed (${driveRes.status})` });
+    let file; try { file = JSON.parse(text); } catch (e) { file = {}; }
+    res.json({ success: true, id: file.id, name: file.name });
+  } catch (err) { res.status(500).json({ error: 'Upload failed: ' + err.message }); }
+});
+
+// The files named on a Daily Task submission, checked in Drive: in the WFH
+// images folder, not trashed, an allowed type, and uploaded by this same
+// person — mirrors ewCheckAttachments exactly.
+async function wfhImgCheckAttachments(ids, userId) {
+  const drive = await getDriveClient();
+  const out = [];
+  for (const id of ids) {
+    let f;
+    try {
+      f = (await drive.files.get({ fileId: id, fields: 'id,name,mimeType,size,parents,trashed,webViewLink,appProperties', supportsAllDrives: true })).data;
+    } catch (e) {
+      if (e.code === 404) throw new Error('A work image could not be found. Please attach it again.');
+      throw new Error('Could not check the attached images right now. Please try again.');
+    }
+    const props = f.appProperties || {};
+    if (f.trashed || !(f.parents || []).includes(WFH_IMG_FOLDER_ID) || props.wfhImgUploadedBy !== String(userId) || !WFH_IMG_TYPES[f.mimeType]) {
+      throw new Error('A work image is not one you uploaded for this day. Please attach it again.');
+    }
+    out.push({ id: f.id, name: props.wfhImgName || f.name, mime: f.mimeType, size: Number(f.size) || 0, link: f.webViewLink });
+  }
+  return out;
+}
+
+// One row per (user, day) they were on WFH and filed Daily Task — lazy
+// created on first use, same pattern as daily_task_submit_log.
+let _dailyTaskWfhImagesTable = null;
+function ensureDailyTaskWfhImagesTable() {
+  if (!_dailyTaskWfhImagesTable) _dailyTaskWfhImagesTable = (async () => {
+    try {
+      await db.query(`CREATE TABLE IF NOT EXISTS daily_task_wfh_images (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        entry_date DATE NOT NULL,
+        attachments_json TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_user_date (user_id, entry_date)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+      return true;
+    } catch (e) {
+      console.error('daily_task_wfh_images:', e.message);
+      _dailyTaskWfhImagesTable = null;
+      return false;
+    }
+  })();
+  return _dailyTaskWfhImagesTable;
 }
 
 // IST wall-clock, matching every other date in this system.

@@ -10,6 +10,9 @@ import { api, legacy, css, me, toast } from '../lib/app.js';
 import SearchSelect from '../components/SearchSelect.jsx';
 
 const ATTACH_MAX = 5;
+// Work-from-home's own proof-of-work images (2026-12-14) — matches
+// WFH_IMG_MIN_FILES/WFH_IMG_MAX_FILES in server.js.
+const WFH_MIN = 3, WFH_MAX = 5;
 const ATTACH_BOX = 'display:none;margin:14px 0 4px;padding:14px 16px;border:1px dashed #cbd5e1;border-radius:12px;background:#fff';
 // The old form showed / hid its parts by setting style.display; done the same
 // way here so the style attributes read the same.
@@ -43,11 +46,13 @@ export default function DtForm() {
   const [mode, setMode] = useState('daily');
   const [date, setDate] = useState(() => dateOptions()[0].value);
   const [check, setCheck] = useState(null);        // { locked, notice } after the date's check
+  const [isWfh, setIsWfh] = useState(false);        // this entry_date is a work-from-home day (Daily mode only)
   const [rows, setRows] = useState([]);
   const [, setAttachTick] = useState(0);
   const [busyText, setBusyText] = useState(null);  // the submit button while it works
   const [clock, setClock] = useState(clockText);
   const fileIn = useRef(null);
+  const wfhFileIn = useRef(null);
   const name = (me() && me().name) || '';
 
   useEffect(() => { const t = setInterval(() => setClock(clockText()), 1000); return () => clearInterval(t); }, []);
@@ -62,16 +67,22 @@ export default function DtForm() {
       if (hit) notice = <>🔒 Extra Working for this date is already submitted — status: <b>{hit.status}</b>.{hit.status === 'pending' ? ' Delete it from Leave Tracker if you need to change it.' : ''}</>;
     } else {
       // The status also carries the filing time, so a reopened page still says
-      // when the day was filed.
+      // when the day was filed, and whether this date is a work-from-home one.
       let filedAt = '';
       try {
         const r = await api('/api/daily-tasks/status?date=' + day);
         locked = !!r.submitted;
         filedAt = r.submitted_at || '';
-      } catch (e) { locked = false; }
+        setIsWfh(!!r.isWfh);
+      } catch (e) { locked = false; setIsWfh(false); }
       if (locked) notice = `🔒 You have already submitted for this date${filedAt ? ` at ${filedAt}` : ''} — entries are now locked.`;
     }
-    if (!locked) { setRows([newRow(null, depts)]); legacy('ewAttachReset', 'dt'); setAttachTick(t => t + 1); }
+    if (!locked) {
+      setRows([newRow(null, depts)]);
+      legacy('ewAttachReset', 'dt');
+      legacy('ewAttachReset', 'wfh');
+      setAttachTick(t => t + 1);
+    }
     setCheck(c => ({ locked, notice: notice !== null ? notice : (c && c.notice) }));
   };
 
@@ -115,6 +126,8 @@ export default function DtForm() {
   };
   const total = rows.reduce((a, r) => { const v = parseInt(r.time) || 0; return v > 0 ? a + v : a; }, 0);
   const files = legacy('ewAttachList', 'dt') || [];
+  const wfhFiles = legacy('ewAttachList', 'wfh') || [];
+  const showWfhAttach = !extra && isWfh;
 
   const submit = async () => {
     if (locked) return toast(extra ? 'Extra Working already submitted for this date' : 'Already submitted for this date', 'error');
@@ -131,9 +144,14 @@ export default function DtForm() {
     }
     if (!read) return;
     if (extra && !files.length) return toast('Attach at least one file (a screenshot or PDF) as proof of the work.', 'error');
+    if (showWfhAttach && (wfhFiles.length < WFH_MIN || wfhFiles.length > WFH_MAX)) {
+      return toast(`Attach ${WFH_MIN} to ${WFH_MAX} work images — you are on work from home today.`, 'error');
+    }
     setBusyText('Submitting...');
     try {
-      const ok = await legacy(extra ? 'dtSubmitExtraSend' : 'dtSubmitSend', date, read, t => setBusyText(t));
+      const ok = extra
+        ? await legacy('dtSubmitExtraSend', date, read, t => setBusyText(t))
+        : await legacy('dtSubmitSend', date, read, t => setBusyText(t), showWfhAttach);
       if (ok) { await runCheck(mode, date, depts); await legacy('dtLoadHistory'); }
     } finally { setBusyText(null); }
   };
@@ -229,6 +247,27 @@ export default function DtForm() {
               </span>
             ))}
             <div ref={css('font-size:11px;color:#94a3b8;margin-top:6px')}>{`${files.length} of ${ATTACH_MAX} files`}</div>
+          </> : null}
+        </div>
+      </div>
+
+      {/* Daily mode on a work-from-home day only: work images, required (EW_ATTACH.wfh in leaves.js) */}
+      <div id="dtWfhAttachGroup" ref={displayed(ATTACH_BOX, check ? (showWfhAttach && !locked ? '' : 'none') : undefined)}>
+        <div ref={css('font-size:12px;font-weight:700;color:#334155;text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px')}>Work Images <span ref={css('color:#dc2626')}>*</span>
+          {' '}<span ref={css('font-weight:500;text-transform:none;letter-spacing:0;color:#94a3b8')}>{`JPG or PNG · ${WFH_MIN} to ${WFH_MAX} images · proof of today's work from home`}</span></div>
+        <input type="file" id="dtWfhAttachInput" ref={wfhFileIn} accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple
+          onChange={e => { legacy('ewAttachPick', 'wfh', e.target); setAttachTick(t => t + 1); }} />
+        {/* No id here: leaves.js's ewAttachRender writes into #wfhAttachList. */}
+        <div>
+          {check ? <>
+            {wfhFiles.map((a, i) => (
+              <span key={i} ref={css('display:inline-flex;align-items:center;gap:6px;padding:4px 10px;margin:6px 6px 0 0;border:1px solid #e2e8f0;border-radius:999px;background:#f8fafc;font-size:12px')}>
+                {`📎 ${a.file.name} `}<span ref={css('color:#94a3b8')}>{legacy('ewAttachSize', a.file.size)}</span>
+                <button type="button" title="Remove" ref={css('border:none;background:none;color:#dc2626;cursor:pointer;font-size:13px;padding:0 2px')}
+                  onClick={() => { legacy('ewAttachRemove', 'wfh', i); setAttachTick(t => t + 1); }}>✕</button>
+              </span>
+            ))}
+            <div ref={css('font-size:11px;color:#94a3b8;margin-top:6px')}>{`${wfhFiles.length} of ${WFH_MIN}–${WFH_MAX} images`}</div>
           </> : null}
         </div>
       </div>

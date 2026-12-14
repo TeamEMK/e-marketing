@@ -23,6 +23,18 @@ let SAL_RENDER_TARGET = 'salResult';
 // 'approved' | 'rejected', per the employee+month on screen right now.
 let SAL_SLIP_STATUS = 'none';
 
+// Monthly salary used to be typed in free-hand here, matching nothing. Since
+// 2026-12-14 it is read straight from the Payroll Register's own Bulk-fill
+// Basic Salary (payroll.js, localStorage key 'payrollBasicSalaries', keyed by
+// person not by month) and can only be changed there — both #salAmount and
+// #salAmountMine are now readonly. typeof-guarded because payroll.js's
+// prLoadSalaries() is a plain function, not something that needs that page
+// opened first, but defending against load order costs nothing.
+function salBasicSalaryFor(empId) {
+  try { return (typeof prLoadSalaries === 'function') ? Number(prLoadSalaries()[empId] || 0) : 0; }
+  catch { return 0; }
+}
+
 const salEsc = s => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;');
@@ -51,13 +63,15 @@ function salMonthName(ym) {
 // entirely (there is nothing to choose, and nowhere to put a month that
 // isn't just a list) for a click-to-open accordion of every month since
 // joining; "Team Salary" is the calculator exactly as it always was.
+//
+// Both tabs are open to anyone who reaches this page at all — canSeeSalary()
+// (server.js) is a single ungraded grant, same for Payroll Register and
+// Attendance Register, both of which already show everyone with no
+// self/team split of their own. An accountant granted this through Access
+// Control gets Team Salary the same as an admin does (2026-12-14) — there
+// is no narrower "self only" tier to grant instead.
 let SAL_TAB = 'mine';
 function salSwitchTab(tab) {
-  // Team Salary is an admin-only angle on this page — everyone else who can
-  // reach the Salary Calculator at all (Naman's hardcoded id, or an Access
-  // Control grant) only ever sees their own, same as Leave Tracker hides its
-  // own Team Leaves tab from anyone canFilterTeam() refuses.
-  if (tab === 'team' && !(ME && ME.role === 'admin')) tab = 'mine';
   SAL_TAB = tab;
   const mineTab = document.getElementById('salTabMine');
   const teamTab = document.getElementById('salTabTeam');
@@ -72,7 +86,27 @@ function salSwitchTab(tab) {
   if (teamNote) teamNote.style.display = tab === 'team' ? '' : 'none';
   if (teamResult) teamResult.style.display = tab === 'team' ? '' : 'none';
   if (mineWrap) mineWrap.style.display = tab === 'mine' ? '' : 'none';
-  if (tab === 'mine') salMineRenderList();
+  if (tab === 'team') salTeamEmpChanged();
+  if (tab === 'mine') {
+    const amtEl = document.getElementById('salAmountMine');
+    const freshAmount = (ME && ME.id) ? salBasicSalaryFor(ME.id) : 0;
+    // Someone running payroll may have changed this since it was last read —
+    // a stale cached month must not go on showing a figure from an old amount.
+    if (amtEl && String(freshAmount || '') !== amtEl.value) SAL_MINE_CACHE = {};
+    if (amtEl) amtEl.value = freshAmount || '';
+    salMineRenderList();
+  }
+}
+
+// The Employee dropdown changed (Team Salary) — pull that person's own Basic
+// Salary off the Payroll Register instead of leaving the old one showing.
+function salTeamEmpChanged() {
+  const empId = Number(document.getElementById('salEmp').value);
+  const amtEl = document.getElementById('salAmount');
+  if (!amtEl) return;
+  amtEl.value = empId ? (salBasicSalaryFor(empId) || '') : '';
+  amtEl.placeholder = empId && !salBasicSalaryFor(empId)
+    ? 'Not set — Payroll Register → Bulk-fill Basic Salary' : 'Pick an employee…';
 }
 
 // ── My Salary: a click-to-open month, not a picker ───────────────────────
@@ -137,7 +171,7 @@ async function salMineCalcMonth(ym) {
   SAL_RENDER_TARGET = 'salMineBody-' + ym;
   const salary = salMineAmount();
   if (!Number.isFinite(salary) || salary <= 0) {
-    body.innerHTML = '<div class="sal-note">Enter the monthly salary above first.</div>';
+    body.innerHTML = '<div class="sal-warn">Your Basic Salary isn\'t set yet. Ask whoever runs payroll to set it on the Payroll Register\'s Bulk-fill Basic Salary.</div>';
     return;
   }
   const cacheKey = ym + '|' + salary;
@@ -173,11 +207,6 @@ function salMineAmountChanged() {
 }
 
 async function loadSalaryPage() {
-  // Team Salary is for admins only; everyone else never even sees the tab,
-  // not just a tab that refuses to switch.
-  const teamTabEl = document.getElementById('salTabTeam');
-  if (teamTabEl) teamTabEl.style.display = (ME && ME.role === 'admin') ? '' : 'none';
-
   const monthEl = document.getElementById('salMonth');
   // Default to the month just gone: payroll is run after a month ends, and the
   // current month's records are still being added to.
@@ -213,7 +242,7 @@ async function salCalculate() {
   if (!empId) return showToast('Choose an employee first', 'error');
   const m = /^(\d{4})-(\d{2})$/.exec(ym);
   if (!m) return showToast('Choose a month', 'error');
-  if (!Number.isFinite(salary) || salary <= 0) return showToast('Enter the monthly salary', 'error');
+  if (!Number.isFinite(salary) || salary <= 0) return showToast('No Basic Salary set for them — Payroll Register → Bulk-fill Basic Salary', 'error');
 
   out.innerHTML = '<div class="sal-note">Reading the records…</div>';
   const r = await api(`/api/salary/calculate?userId=${empId}&year=${Number(m[1])}&month=${Number(m[2])}&salary=${salary}`);

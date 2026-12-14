@@ -455,6 +455,7 @@ let DT_LOCKED = false;
 // both — only the submit target, the lock source and the history differ.
 let DT_MODE = 'daily';
 let DT_EXTRA_MINE = [];   // own extra_working requests, newest first
+let DT_WFH = false;       // the selected entry_date is a work-from-home day (Daily mode only)
 
 function dtPad(n){ return n<10 ? '0'+n : n; }
 function dtFormatDate(d){ return `${d.getFullYear()}-${dtPad(d.getMonth()+1)}-${dtPad(d.getDate())}`; }
@@ -598,7 +599,8 @@ async function dtCheckLockAndRender(){
       const r = await api('/api/daily-tasks/status?date=' + date);
       DT_LOCKED = !!r.submitted;
       filedAt = r.submitted_at || '';
-    } catch(e) { DT_LOCKED = false; }
+      DT_WFH = !!r.isWfh;
+    } catch(e) { DT_LOCKED = false; DT_WFH = false; }
     if (DT_LOCKED) {
       lockNotice.textContent = '🔒 You have already submitted for this date'
         + (filedAt ? ` at ${filedAt}` : '') + ' — entries are now locked.';
@@ -620,10 +622,14 @@ async function dtCheckLockAndRender(){
     document.getElementById('dtRowsBody').innerHTML = '';
     dtAddRow();
     ewAttachReset('dt');
+    ewAttachReset('wfh');
   }
   // Proof files: Extra Working only, while the date is still open.
   const attach = document.getElementById('dtAttachGroup');
   if (attach) attach.style.display = (DT_MODE === 'extra' && !DT_LOCKED) ? '' : 'none';
+  // Work images: Daily mode on a work-from-home day only, while still open.
+  const wfhAttach = document.getElementById('dtWfhAttachGroup');
+  if (wfhAttach) wfhAttach.style.display = (DT_MODE !== 'extra' && DT_WFH && !DT_LOCKED) ? '' : 'none';
   dtRecalcTotal();
 }
 
@@ -799,10 +805,14 @@ async function dtSubmit(){
     return;
   }
   if (!read) return;
+  if (DT_WFH) {
+    const n = ewAttachList('wfh').length;
+    if (n < 3 || n > 5) { showToast('Attach 3 to 5 work images — you are on work from home today.', 'error'); return; }
+  }
   const btn = document.querySelector('.dt-btn-submit');
   btn.disabled = true;
   try {
-    if (await dtSubmitSend(date, read, t => { btn.textContent = t; })) {
+    if (await dtSubmitSend(date, read, t => { btn.textContent = t; }, DT_WFH)) {
       DT_LOCKED = true;
       await dtCheckLockAndRender();
       await dtLoadHistory();
@@ -812,16 +822,27 @@ async function dtSubmit(){
   }
 }
 // The daily save, shared with the React form: true once submitted (the toast
-// shown either way). setText(text) is for the button.
-async function dtSubmitSend(date, read, setText){
+// shown either way). setText(text) is for the button. isWfh (2026-12-14):
+// upload that day's work images first and send their ids along — required
+// server-side (3 to 5) whenever isWfhOn() says so, checked there too, not
+// just here, since the server cannot trust a flag the client sent.
+async function dtSubmitSend(date, read, setText, isWfh){
   const rows = read.map(r => ({
     client_name: r.client, client_id: r.clientId, department: r.dept, description: r.desc, duration_min: r.time
   }));
   setText('Submitting...');
   dtLogClientEvent(date, 'attempt_start', `${rows.length} row(s)`);
   try {
-    const r = await api('/api/daily-tasks', 'POST', { entry_date: date, rows });
+    let attachments;
+    if (isWfh) {
+      try {
+        attachments = await ewAttachUpload('wfh', (i, n, pct) => setText(`Uploading ${i}/${n} (${pct}%)…`));
+      } catch (e) { showToast('Upload failed: ' + e.message, 'error'); return false; }
+      setText('Submitting...');
+    }
+    const r = await api('/api/daily-tasks', 'POST', { entry_date: date, rows, attachments });
     if (r.error) { showToast(r.error, 'error'); return false; }
+    if (isWfh) ewAttachReset('wfh');
     showToast(`✅ ${r.count} entries submitted${r.submitted_at ? ` at ${r.submitted_at}` : ''}! Confirmation sent on email.`);
     return true;
   } catch(e) {

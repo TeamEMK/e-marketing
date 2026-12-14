@@ -934,6 +934,14 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
         <div id="dtAttachList"></div>
       </div>
 
+      <!-- Daily mode on a work-from-home day only: work images, required (leaves.js ewAttach*, shown by dtCheckLockAndRender) -->
+      <div id="dtWfhAttachGroup" style="display:none;margin:14px 0 4px;padding:14px 16px;border:1px dashed #cbd5e1;border-radius:12px;background:#fff">
+        <div style="font-size:12px;font-weight:700;color:#334155;text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px">Work Images <span style="color:#dc2626">*</span>
+          <span style="font-weight:500;text-transform:none;letter-spacing:0;color:#94a3b8">JPG or PNG · 3 to 5 images · proof of today's work from home</span></div>
+        <input type="file" id="dtWfhAttachInput" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple onchange="ewAttachPick('wfh', this)">
+        <div id="wfhAttachList"></div>
+      </div>
+
       <div class="dt-actions" id="dtActions">
         <button class="dt-btn dt-btn-add" onclick="dtAddRow()">+ Add Row</button>
         <button class="dt-btn dt-btn-submit" onclick="dtSubmit()">Submit All →</button>
@@ -1921,7 +1929,7 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
     <div class="sal-bar" id="salTeamBar">
       <div class="sal-f" id="salEmpField">
         <label for="salEmp">Employee</label>
-        <select id="salEmp"><option value="">Loading…</option></select>
+        <select id="salEmp" onchange="salTeamEmpChanged()"><option value="">Loading…</option></select>
       </div>
       <div class="sal-f">
         <label for="salMonth">Month</label>
@@ -1929,13 +1937,15 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       </div>
       <div class="sal-f">
         <label for="salAmount">Monthly salary (₹)</label>
-        <input type="number" id="salAmount" min="0" step="1" placeholder="25000" onkeydown="if(event.key==='Enter')salCalculate()">
+        <input type="number" id="salAmount" readonly placeholder="Pick an employee…">
       </div>
       <button class="btn-primary" onclick="salCalculate()">Calculate</button>
     </div>
     <div class="sal-note" style="margin-bottom:12px" id="salTeamNote">
       Worked out from this person's <strong>approved</strong> leave, work-from-home and
-      extra-working records for the month. The salary you type is not saved.
+      extra-working records for the month. Monthly salary is whatever is set for them on
+      the Payroll Register's <strong>Bulk-fill Basic Salary</strong> — it can only be
+      changed there.
     </div>
     <div id="salResult"></div>
 
@@ -1947,12 +1957,14 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       <div class="sal-bar">
         <div class="sal-f">
           <label for="salAmountMine">Monthly salary (₹)</label>
-          <input type="number" id="salAmountMine" min="0" step="1" placeholder="25000" onchange="salMineAmountChanged()">
+          <input type="number" id="salAmountMine" readonly placeholder="Not set">
         </div>
       </div>
       <div class="sal-note" style="margin-bottom:12px">
         Worked out from your own <strong>approved</strong> leave, work-from-home and
-        extra-working records. The salary you type is not saved. Click a month to open it.
+        extra-working records. Monthly salary is whatever is set for you on the Payroll
+        Register's <strong>Bulk-fill Basic Salary</strong> — it can only be changed there.
+        Click a month to open it.
       </div>
       <div id="salMonthList"></div>
     </div>
@@ -2336,8 +2348,6 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
   <!-- The inventory pop-ups (add, assign, handover, return, report issue,
        details, photo) are React — frontend/src/pages/InvPopups.jsx. The
        openers in inventory.js hand over to it. -->
-  <!-- The inventory pop-ups above as React (frontend/src/pages/InvPopups.jsx); the
-       openers in inventory.js route here, the markup above is the fallback. -->
   <div id="invPopupsRoot" data-react="1" data-react-quiet="1"></div>
 
   <!-- HRM: Schedule Interview Modal -->

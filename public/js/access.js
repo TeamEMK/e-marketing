@@ -214,7 +214,7 @@ const PERM_TREE = [
   // is nothing here for an Editor/Admin tier to grant — View is the whole
   // permission.
   { page: 'salary',       label: 'Salary & Payroll', icon: '💰', enforced: true, readOnly: true, grantKey: 'salary_view',
-    note: 'Payroll Register, Salary Calculator and Attendance Register together. Every admin already has this, and Naman always does regardless of what is set here — grant it here only for someone who is neither.',
+    note: 'Payroll Register, Salary Calculator (My Salary and Team Salary both) and Attendance Register together. Naman always has this regardless of what is set here; an admin needs this grant too, same as anyone else, since 2026-12-14.',
     actions: [] },
   // `grantable:false`: its real gate lives outside this panel, so the dropdown
   // can only take access AWAY, never hand it out. Listed anyway so the feature

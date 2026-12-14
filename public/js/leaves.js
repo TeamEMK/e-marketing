@@ -137,28 +137,35 @@ function lvToggleDesc(id, btn){
   btn.textContent = open ? 'Read more' : 'Show less';
 }
 
-// ── Extra Working attachments ──
-// 1 to 5 files (JPG, PNG or PDF) go with every Extra Working request, from the
-// Leave Tracker form ('lv') and the Daily Task page's Extra Working tab ('dt').
-// Picked files wait here until Submit, which uploads them to the Extra Working
-// Drive folder in chunks (each under Vercel's request cap) and then sends their
-// ids with the request. A file already uploaded keeps its id, so a request the
-// server turns away can be sent again without uploading it twice.
-const EW_ATTACH_MAX = 5;
-const EW_ATTACH_TYPES = { 'image/jpeg': ['jpg', 'jpeg'], 'image/png': ['png'], 'application/pdf': ['pdf'] };
-const EW_ATTACH = { lv: [], dt: [] };   // per form: [{ file, id }]
+// ── Attachments (shared by Extra Working and the WFH work-image upload) ──
+// 1 to 5 files go with every Extra Working request, from the Leave Tracker
+// form ('lv') and the Daily Task page's Extra Working tab ('dt'); a WFH day's
+// Daily Task ('wfh', 2026-12-14) needs 3 to 5 images of its own, images only,
+// no PDF — same picker, its own config and its own Drive folder/endpoint.
+// Picked files wait here until Submit, which uploads them in chunks (each
+// under Vercel's request cap) and then sends their ids with the request. A
+// file already uploaded keeps its id, so a request the server turns away can
+// be sent again without uploading it twice.
+const EW_ATTACH_CONFIG = {
+  lv:  { max: 5, types: { 'image/jpeg': ['jpg', 'jpeg'], 'image/png': ['png'], 'application/pdf': ['pdf'] }, endpoint: '/api/extra-working', typesLabel: 'JPG, PNG or PDF' },
+  dt:  { max: 5, types: { 'image/jpeg': ['jpg', 'jpeg'], 'image/png': ['png'], 'application/pdf': ['pdf'] }, endpoint: '/api/extra-working', typesLabel: 'JPG, PNG or PDF' },
+  wfh: { max: 5, types: { 'image/jpeg': ['jpg', 'jpeg'], 'image/png': ['png'] }, endpoint: '/api/wfh-work-images', typesLabel: 'JPG or PNG images' },
+};
+const EW_ATTACH_MAX = 5;   // kept for anything still reading it directly; every form's own max lives in EW_ATTACH_CONFIG now
+const EW_ATTACH = { lv: [], dt: [], wfh: [] };   // per form: [{ file, id }]
 
 function ewAttachReset(form){ EW_ATTACH[form] = []; ewAttachRender(form); }
 function ewAttachPick(form, input){
+  const cfg = EW_ATTACH_CONFIG[form] || EW_ATTACH_CONFIG.dt;
   const list = EW_ATTACH[form];
   const skipped = [];
   for (const f of [...(input.files || [])]) {
     const ext = (f.name.split('.').pop() || '').toLowerCase();
-    if (!(EW_ATTACH_TYPES[f.type] || []).includes(ext)) { skipped.push(f.name); continue; }
-    if (list.length >= EW_ATTACH_MAX) { showToast(`At most ${EW_ATTACH_MAX} files can be attached.`, 'error'); break; }
+    if (!(cfg.types[f.type] || []).includes(ext)) { skipped.push(f.name); continue; }
+    if (list.length >= cfg.max) { showToast(`At most ${cfg.max} files can be attached.`, 'error'); break; }
     list.push({ file: f, id: null });
   }
-  if (skipped.length) showToast(`Only JPG, PNG or PDF files can be attached (${skipped.join(', ')}).`, 'error');
+  if (skipped.length) showToast(`Only ${cfg.typesLabel} can be attached (${skipped.join(', ')}).`, 'error');
   input.value = '';
   ewAttachRender(form);
 }
@@ -167,16 +174,18 @@ function ewAttachSize(n){ return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB'
 function ewAttachRender(form){
   const box = document.getElementById(form + 'AttachList');
   if (!box) return;
+  const cfg = EW_ATTACH_CONFIG[form] || EW_ATTACH_CONFIG.dt;
   const list = EW_ATTACH[form];
   box.innerHTML = list.map((a, i) =>
     `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;margin:6px 6px 0 0;border:1px solid #e2e8f0;border-radius:999px;background:#f8fafc;font-size:12px">` +
     `📎 ${dtEscape(a.file.name)} <span style="color:#94a3b8">${ewAttachSize(a.file.size)}</span>` +
     `<button type="button" onclick="ewAttachRemove('${form}',${i})" title="Remove" style="border:none;background:none;color:#dc2626;cursor:pointer;font-size:13px;padding:0 2px">✕</button></span>`
-  ).join('') + `<div style="font-size:11px;color:#94a3b8;margin-top:6px">${list.length} of ${EW_ATTACH_MAX} files</div>`;
+  ).join('') + `<div style="font-size:11px;color:#94a3b8;margin-top:6px">${list.length} of ${cfg.max} files</div>`;
 }
 // Uploads the files not uploaded yet and returns every file's id.
 // onStep(fileNo, fileCount, percentOfThisFile) is for the button text.
 async function ewAttachUpload(form, onStep){
+  const cfg = EW_ATTACH_CONFIG[form] || EW_ATTACH_CONFIG.dt;
   const list = EW_ATTACH[form];
   const CHUNK = 4 * 1024 * 1024;   // a multiple of 256 KiB, as Drive's resumable upload requires
   // Files go up side by side; one after another made each Drive round trip wait for the last.
@@ -186,9 +195,9 @@ async function ewAttachUpload(form, onStep){
   const step = () => { if (onStep) onStep(Math.min(finished + 1, pending.length), pending.length, Math.round(sent.reduce((x, y) => x + y, 0) / total * 100)); };
   await Promise.all(pending.map(async (a, i) => {
     const f = a.file;
-    const s = await api('/api/extra-working/upload-session', 'POST', { name: f.name, mimeType: f.type, size: f.size });
+    const s = await api(cfg.endpoint + '/upload-session', 'POST', { name: f.name, mimeType: f.type, size: f.size });
     if (s.error) throw new Error(`${f.name}: ${s.error}`);
-    const url = '/api/extra-working/upload-chunk?uploadUrl=' + encodeURIComponent(s.uploadUrl);
+    const url = cfg.endpoint + '/upload-chunk?uploadUrl=' + encodeURIComponent(s.uploadUrl);
     let offset = 0, done = null;
     while (offset < f.size) {
       const end = Math.min(offset + CHUNK, f.size);
