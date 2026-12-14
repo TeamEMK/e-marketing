@@ -130,6 +130,7 @@
 .cm-client-dash:hover{background:var(--brand-2);color:#fff;border-color:var(--brand-2);}
 /* Active/Inactive switch — reflects clients.is_active, same flag the Employee 360 page toggles. */
 .cm-switch{display:inline-flex;align-items:center;gap:7px;cursor:pointer;user-select:none;}
+.cm-switch.is-readonly{cursor:default;}
 .cm-switch-track{width:34px;height:19px;border-radius:19px;background:#cbd5e1;position:relative;transition:background .18s;flex-shrink:0;}
 .cm-switch-track::after{content:'';position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .18s;}
 .cm-switch.is-on .cm-switch-track{background:#16a34a;}

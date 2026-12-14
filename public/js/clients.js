@@ -737,8 +737,9 @@ function cmRenderList(){
         <div class="cm-client-actions">
           <button class="cm-client-dash" title="Open this client's portal exactly as the client sees it (read-only)"
                   onclick="event.stopPropagation();cmOpenClientPortal(${c.id})">📊 Dashboard</button>
-          <span class="cm-switch${isOn ? ' is-on' : ''}" id="cmSw${c.id}" title="${isOn ? 'Click to mark inactive' : 'Click to mark active'}"
-                onclick="event.stopPropagation();cmToggleActive(${c.id},${isOn ? 0 : 1})">
+          <span class="cm-switch${isOn ? ' is-on' : ''}${canDo('admin_clients') ? '' : ' is-readonly'}" id="cmSw${c.id}"
+                title="${canDo('admin_clients') ? (isOn ? 'Click to mark inactive' : 'Click to mark active') : (isOn ? 'Active' : 'Inactive')}"
+                ${canDo('admin_clients') ? `onclick="event.stopPropagation();cmToggleActive(${c.id},${isOn ? 0 : 1})"` : ''}>
             <span class="cm-switch-track"></span>
             <span class="cm-switch-label">${isOn ? 'Active' : 'Inactive'}</span>
           </span>

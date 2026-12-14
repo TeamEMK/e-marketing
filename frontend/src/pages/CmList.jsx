@@ -48,8 +48,9 @@ function Row({ c, n, billing, remove }) {
       <div className="cm-client-actions">
         <button className="cm-client-dash" title="Open this client's portal exactly as the client sees it (read-only)"
           onClick={e => { e.stopPropagation(); legacy('cmOpenClientPortal', c.id); }}>📊 Dashboard</button>
-        <span className={`cm-switch${on ? ' is-on' : ''}${busy ? ' is-busy' : ''}`} id={`cmSw${c.id}`} title={on ? 'Click to mark inactive' : 'Click to mark active'}
-          onClick={toggle}>
+        <span className={`cm-switch${on ? ' is-on' : ''}${busy ? ' is-busy' : ''}${remove ? '' : ' is-readonly'}`} id={`cmSw${c.id}`}
+          title={remove ? (on ? 'Click to mark inactive' : 'Click to mark active') : (on ? 'Active' : 'Inactive')}
+          onClick={remove ? toggle : undefined}>
           <span className="cm-switch-track"></span>
           <span className="cm-switch-label">{on ? 'Active' : 'Inactive'}</span>
         </span>
