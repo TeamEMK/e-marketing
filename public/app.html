@@ -1912,8 +1912,14 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
         #page-salary .sal-net{text-align:left}
       }
     </style>
-    <div class="sal-bar">
-      <div class="sal-f">
+    <div class="lv-tabs" id="salTabs" style="margin-bottom:14px">
+      <div class="lv-tab active" id="salTabMine" onclick="salSwitchTab('mine')"><span class="lv-tab-ico">👤</span> My Salary</div>
+      <div class="lv-tab" id="salTabTeam" onclick="salSwitchTab('team')"><span class="lv-tab-ico">👥</span> Team Salary</div>
+    </div>
+    <!-- Team Salary: the calculator as it always was — pick anyone, pick a
+         month, type the salary, Calculate. Admin only (salSwitchTab). -->
+    <div class="sal-bar" id="salTeamBar">
+      <div class="sal-f" id="salEmpField">
         <label for="salEmp">Employee</label>
         <select id="salEmp"><option value="">Loading…</option></select>
       </div>
@@ -1927,11 +1933,29 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
       </div>
       <button class="btn-primary" onclick="salCalculate()">Calculate</button>
     </div>
-    <div class="sal-note" style="margin-bottom:12px">
+    <div class="sal-note" style="margin-bottom:12px" id="salTeamNote">
       Worked out from this person's <strong>approved</strong> leave, work-from-home and
       extra-working records for the month. The salary you type is not saved.
     </div>
     <div id="salResult"></div>
+
+    <!-- My Salary: no month picker — every month since joining (or the last 12,
+         if joining isn't on record) is listed, newest first, collapsed; a click
+         opens it and calculates it there, same as Team Leaves lists a name and
+         opens its months on click. -->
+    <div id="salMineWrap" style="display:none">
+      <div class="sal-bar">
+        <div class="sal-f">
+          <label for="salAmountMine">Monthly salary (₹)</label>
+          <input type="number" id="salAmountMine" min="0" step="1" placeholder="25000" onchange="salMineAmountChanged()">
+        </div>
+      </div>
+      <div class="sal-note" style="margin-bottom:12px">
+        Worked out from your own <strong>approved</strong> leave, work-from-home and
+        extra-working records. The salary you type is not saved. Click a month to open it.
+      </div>
+      <div id="salMonthList"></div>
+    </div>
   </div>
 
   <!-- ══════════════════════════════════════

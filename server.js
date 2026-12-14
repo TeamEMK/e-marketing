@@ -8873,12 +8873,14 @@ async function hasSalaryGrant(userId) {
 // outright no matter what, checked first: the Dashboard switcher makes
 // req.session.userId the employee being viewed, and without this an admin
 // could reach anyone's pay through it, role or grant notwithstanding.
-// (2026-12-12) Every admin now gets it too, the user's explicit call — same
-// shape as canViewCreditCards: admin role first, then Naman's hardcoded id,
-// then an Access Control grant for anyone else.
+// (2026-12-12) Every admin got this too for one day — the user's own call,
+// reversed again (2026-12-14): "mujhe aisa chahiye ki sab admins ke paas na
+// ho, main Access Control se bana paun". Admin role no longer qualifies on
+// its own; Naman's hardcoded id and an explicit Access Control grant are the
+// only two ways in now, for an admin exactly as much as for anyone else —
+// an admin who wants this has to be granted it like everyone else.
 async function canSeeSalary(session) {
   if (session.impersonatedBy) return false;
-  if (session.role === 'admin') return true;
   if (SALARY_VIEWER_IDS.includes(Number(session.userId))) return true;
   return hasSalaryGrant(session.userId);
 }

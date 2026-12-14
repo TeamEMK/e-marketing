@@ -12,6 +12,11 @@
 
 let SAL_EMPLOYEES = null;        // loaded once, on the first open
 let SAL_LAST = null;             // the last result, for Copy
+// Where salRender() writes to. Team Salary always renders into #salResult;
+// My Salary's accordion points this at whichever month row is open, so
+// Copy/Request/Download (which all end up calling salRender() again) land
+// back in the right place without needing to know which flow called them.
+let SAL_RENDER_TARGET = 'salResult';
 // Download used to be one click for anyone who could reach this page at all.
 // Since 2026-12-14 that still holds for an admin, but everyone else has to
 // ask Simran Gurnani first (Approvals → Salary Slip) — 'none' | 'pending' |
@@ -41,7 +46,138 @@ function salMonthName(ym) {
   return `${SAL_MONTHS[Number(m[2]) - 1] || m[2]} ${m[1]}`;
 }
 
+// My Salary / Team Salary — same split Leave Tracker already has (My Leaves /
+// Team Leaves). "My Salary" drops the Employee field and the month picker
+// entirely (there is nothing to choose, and nowhere to put a month that
+// isn't just a list) for a click-to-open accordion of every month since
+// joining; "Team Salary" is the calculator exactly as it always was.
+let SAL_TAB = 'mine';
+function salSwitchTab(tab) {
+  // Team Salary is an admin-only angle on this page — everyone else who can
+  // reach the Salary Calculator at all (Naman's hardcoded id, or an Access
+  // Control grant) only ever sees their own, same as Leave Tracker hides its
+  // own Team Leaves tab from anyone canFilterTeam() refuses.
+  if (tab === 'team' && !(ME && ME.role === 'admin')) tab = 'mine';
+  SAL_TAB = tab;
+  const mineTab = document.getElementById('salTabMine');
+  const teamTab = document.getElementById('salTabTeam');
+  if (mineTab) mineTab.classList.toggle('active', tab === 'mine');
+  if (teamTab) teamTab.classList.toggle('active', tab === 'team');
+
+  const teamBar = document.getElementById('salTeamBar');
+  const teamNote = document.getElementById('salTeamNote');
+  const teamResult = document.getElementById('salResult');
+  const mineWrap = document.getElementById('salMineWrap');
+  if (teamBar) teamBar.style.display = tab === 'team' ? '' : 'none';
+  if (teamNote) teamNote.style.display = tab === 'team' ? '' : 'none';
+  if (teamResult) teamResult.style.display = tab === 'team' ? '' : 'none';
+  if (mineWrap) mineWrap.style.display = tab === 'mine' ? '' : 'none';
+  if (tab === 'mine') salMineRenderList();
+}
+
+// ── My Salary: a click-to-open month, not a picker ───────────────────────
+// Every month from the viewer's own joining_date up to the current one
+// (falling back to 12 trailing months when joining_date isn't on record),
+// newest first, one open at a time — opening a different one closes
+// whichever was open, the same single-open accordion Team Leaves uses for a
+// name's months. SAL_RENDER_TARGET is pointed at the clicked row before
+// calculating, so salRender() (and Copy/Request/Download, which call it
+// again) land in that row rather than the Team Salary result area.
+let SAL_MINE_MONTHS = null;     // [{ym, label}], built once per page load
+let SAL_MINE_OPEN_YM = null;    // the one open row, or null
+let SAL_MINE_CACHE = {};        // "ym|salary" -> the calculated result, to skip a repeat call
+
+function salMineBuildMonths() {
+  const months = [];
+  const now = new Date();
+  let cursor = new Date(now.getFullYear(), now.getMonth(), 1);
+  let stop = null;
+  if (ME && ME.joining_date) {
+    const jm = /^(\d{4})-(\d{2})/.exec(ME.joining_date);
+    if (jm) stop = new Date(Number(jm[1]), Number(jm[2]) - 1, 1);
+  }
+  if (!stop) stop = new Date(cursor.getFullYear(), cursor.getMonth() - 11, 1);
+  while (cursor >= stop) {
+    const ym = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}`;
+    months.push({ ym, label: salMonthName(ym) });
+    cursor = new Date(cursor.getFullYear(), cursor.getMonth() - 1, 1);
+  }
+  return months;
+}
+
+function salMineAmount() {
+  const el = document.getElementById('salAmountMine');
+  return Number(String((el && el.value) || '').replace(/[,\s₹]/g, ''));
+}
+
+function salMineRenderList() {
+  const wrap = document.getElementById('salMonthList');
+  if (!wrap) return;
+  if (!SAL_MINE_MONTHS) SAL_MINE_MONTHS = salMineBuildMonths();
+  wrap.innerHTML = SAL_MINE_MONTHS.map(m => {
+    const open = SAL_MINE_OPEN_YM === m.ym;
+    return `<div class="lv-user-group" style="margin-bottom:10px">
+      <div class="lv-user-head" style="cursor:pointer" onclick="salMineToggleMonth('${m.ym}')">
+        <span><span style="display:inline-block;transition:transform .15s;transform:rotate(${open ? 90 : 0}deg);margin-right:6px">▶</span>${m.label}</span>
+      </div>
+      <div id="salMineBody-${m.ym}" style="display:${open ? 'block' : 'none'};padding:14px"></div>
+    </div>`;
+  }).join('');
+  if (SAL_MINE_OPEN_YM) salMineCalcMonth(SAL_MINE_OPEN_YM);
+}
+
+async function salMineToggleMonth(ym) {
+  SAL_MINE_OPEN_YM = (SAL_MINE_OPEN_YM === ym) ? null : ym;
+  salMineRenderList();
+}
+
+async function salMineCalcMonth(ym) {
+  const body = document.getElementById('salMineBody-' + ym);
+  if (!body) return;
+  SAL_RENDER_TARGET = 'salMineBody-' + ym;
+  const salary = salMineAmount();
+  if (!Number.isFinite(salary) || salary <= 0) {
+    body.innerHTML = '<div class="sal-note">Enter the monthly salary above first.</div>';
+    return;
+  }
+  const cacheKey = ym + '|' + salary;
+  if (SAL_MINE_CACHE[cacheKey]) {
+    SAL_LAST = SAL_MINE_CACHE[cacheKey].r;
+    SAL_SLIP_STATUS = SAL_MINE_CACHE[cacheKey].status;
+    salRender(SAL_LAST);
+    return;
+  }
+  body.innerHTML = '<div class="sal-note">Reading the records…</div>';
+  const [y, mo] = ym.split('-');
+  const r = await api(`/api/salary/calculate?userId=${ME.id}&year=${Number(y)}&month=${Number(mo)}&salary=${salary}`);
+  if (r.error) { body.innerHTML = `<div class="sal-warn">${salEsc(r.error)}</div>`; return; }
+  r.registerExtra = (typeof prExtraFor === 'function') ? prExtraFor(ME.id, r.month) : { amount: 0, reason: '', advance: 0, advanceGiven: 0 };
+  r.registerExtra.balance = (typeof prAdvanceBalanceAsOf === 'function') ? prAdvanceBalanceAsOf(ME.id, r.month) : 0;
+  SAL_LAST = r;
+  SAL_SLIP_STATUS = 'none';
+  if (ME && ME.role !== 'admin') {
+    try {
+      const s = await api(`/api/salary/slip-request-status?employeeId=${ME.id}&month=${ym}`);
+      if (s && s.status) SAL_SLIP_STATUS = s.status;
+    } catch (e) { /* render with 'none' — the Request button still works */ }
+  }
+  SAL_MINE_CACHE[cacheKey] = { r, status: SAL_SLIP_STATUS };
+  salRender(r);
+}
+
+// A changed salary amount invalidates every cached month (the number is part
+// of the result), and recalculates whichever one is currently open.
+function salMineAmountChanged() {
+  SAL_MINE_CACHE = {};
+  if (SAL_MINE_OPEN_YM) salMineCalcMonth(SAL_MINE_OPEN_YM);
+}
+
 async function loadSalaryPage() {
+  // Team Salary is for admins only; everyone else never even sees the tab,
+  // not just a tab that refuses to switch.
+  const teamTabEl = document.getElementById('salTabTeam');
+  if (teamTabEl) teamTabEl.style.display = (ME && ME.role === 'admin') ? '' : 'none';
+
   const monthEl = document.getElementById('salMonth');
   // Default to the month just gone: payroll is run after a month ends, and the
   // current month's records are still being added to.
@@ -51,7 +187,7 @@ async function loadSalaryPage() {
     monthEl.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   }
 
-  if (SAL_EMPLOYEES) return;
+  if (SAL_EMPLOYEES) { salSwitchTab(SAL_TAB); return; }
   const sel = document.getElementById('salEmp');
   if (!sel) return;
   sel.innerHTML = '<option value="">Loading…</option>';
@@ -64,9 +200,11 @@ async function loadSalaryPage() {
   SAL_EMPLOYEES = r.employees || [];
   sel.innerHTML = '<option value="">Choose an employee…</option>' +
     SAL_EMPLOYEES.map(e => `<option value="${e.id}">${salEsc(e.name)}${e.department ? ' — ' + salEsc(e.department) : ''}</option>`).join('');
+  salSwitchTab(SAL_TAB);
 }
 
 async function salCalculate() {
+  SAL_RENDER_TARGET = 'salResult';
   const out = document.getElementById('salResult');
   const empId = Number(document.getElementById('salEmp').value);
   const ym = String(document.getElementById('salMonth').value || '');
@@ -108,14 +246,19 @@ async function salCalculate() {
 // fresh pending row (backend/routes/salary-slip-requests.js).
 async function salRequestSlip() {
   if (!SAL_LAST) return;
-  const empId = Number(document.getElementById('salEmp').value);
-  const ym = String(document.getElementById('salMonth').value || '');
+  // Read the employee/month off the result itself, not the Team Salary
+  // dropdown/month input — My Salary's accordion has neither.
+  const empId = Number(SAL_LAST.employee && SAL_LAST.employee.id);
+  const ym = String(SAL_LAST.month || '');
   const btn = document.getElementById('salSlipActionBtn');
   if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
   try {
     const r = await api('/api/salary/slip-request', 'POST', { employeeId: empId, month: ym });
     if (r && r.error) { showToast(r.error, 'error'); if (btn) btn.disabled = false; return; }
     SAL_SLIP_STATUS = r.status || 'pending';
+    // Keep My Salary's per-month cache in step — otherwise closing and
+    // reopening this same month would show the stale pre-request status.
+    for (const key in SAL_MINE_CACHE) if (SAL_MINE_CACHE[key].r === SAL_LAST) SAL_MINE_CACHE[key].status = SAL_SLIP_STATUS;
     showToast(SAL_SLIP_STATUS === 'approved' ? '✅ Already approved' : '📨 Sent to Simran Gurnani for approval');
     salRender(SAL_LAST);
   } catch (e) {
@@ -140,7 +283,8 @@ function salNetWithExtra(r) {
 }
 
 function salRender(r) {
-  const out = document.getElementById('salResult');
+  const out = document.getElementById(SAL_RENDER_TARGET || 'salResult');
+  if (!out) return;
   const line = (label, detail, amount, sign) => `
     <div class="sal-line${sign === '-' ? ' sal-minus' : sign === '+' ? ' sal-plus' : ''}">
       <div class="sal-line-l"><span class="sal-line-label">${label}</span>${detail ? `<span class="sal-line-detail">${detail}</span>` : ''}</div>
