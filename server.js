@@ -9677,7 +9677,6 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
             const msg = `⚠️ *Daily Design Output Below Minimum*\n\n` +
               `*Employee:* ${doer?.name || ''}\n*Date:* ${ddmy}\n\n` +
               `*Today's Output:*\nStatic: ${designOutput.staticN} | Video: ${designOutput.videoN} | Carousel: ${designOutput.carouselN}\n\n` +
-              `*Required (any one):*\n• 3 Static\n• 1 Video + 1 Carousel/Video\n• 2 Videos\n• 2 Carousels\n\n` +
               `*Reason:* ${designOutput.reason}\n\n— E-Marketing Task Manager`;
             sendWhatsApp(sim.phone, msg).catch(e => console.error('design quota whatsapp err:', e.message));
           }
