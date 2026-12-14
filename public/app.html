@@ -911,6 +911,10 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
               <th style="width:22%">Department</th>
               <th>Task Description</th>
               <th style="width:90px">Time (min)</th>
+              <!-- Graphic Design only (dtIsDesign in daily.js): type/qty/Drive link per row, toggled with the cells dtAddRow adds. -->
+              <th class="dt-design-th" style="display:none;width:110px">Type</th>
+              <th class="dt-design-th" style="display:none;width:80px">Qty</th>
+              <th class="dt-design-th" style="display:none">Drive Link</th>
               <th style="width:72px">Dup</th>
               <th style="width:72px">Del</th>
             </tr>
@@ -940,6 +944,15 @@ try { var _d = localStorage.getItem('appNvDay'); if (_t === 'navratri' && /^[1-9
           <span style="font-weight:500;text-transform:none;letter-spacing:0;color:#94a3b8">JPG or PNG · 3 to 5 images · proof of today's work from home</span></div>
         <input type="file" id="dtWfhAttachInput" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple onchange="ewAttachPick('wfh', this)">
         <div id="wfhAttachList"></div>
+      </div>
+
+      <!-- Daily mode, Graphic Design department only: shown when the rows' own
+           type+qty totals (dtAddRow's extra cells) miss the minimum. Totals
+           come from the rows themselves, not a separate count here. -->
+      <div id="dtDesignGroup" style="display:none;margin:14px 0 4px;padding:14px 16px;border:1px dashed #cbd5e1;border-radius:12px;background:#fff">
+        <div style="font-size:12px;font-weight:700;color:#334155;text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px">Reason for today's output
+          <span style="font-weight:500;text-transform:none;letter-spacing:0;color:#94a3b8">minimum: 3 static, or 1 video + 1 carousel/video, or 2 videos, or 2 carousels — below that, say why</span></div>
+        <textarea id="dtDesignReason" placeholder="Why today's output is below the minimum..." style="width:100%;min-height:50px"></textarea>
       </div>
 
       <div class="dt-actions" id="dtActions">

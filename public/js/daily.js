@@ -456,6 +456,13 @@ let DT_LOCKED = false;
 let DT_MODE = 'daily';
 let DT_EXTRA_MINE = [];   // own extra_working requests, newest first
 let DT_WFH = false;       // the selected entry_date is a work-from-home day (Daily mode only)
+// Graphic Design's daily output minimum (2026-12-14): static>=3 or
+// (video+carousel)>=2 — the department doesn't change per date, so this does
+// not need to be re-checked per entry_date the way DT_WFH is. A function, not
+// a const computed once at script-load: ME is not populated yet when this
+// file first runs, only once core.js's init() has fetched /api/me.
+function dtIsDesign() { return /^graphic design/i.test((typeof ME !== 'undefined' && ME && ME.department) || ''); }
+function dtDesignQuotaMet(s, v, c) { return (Number(s) || 0) >= 3 || ((Number(v) || 0) + (Number(c) || 0)) >= 2; }
 
 function dtPad(n){ return n<10 ? '0'+n : n; }
 function dtFormatDate(d){ return `${d.getFullYear()}-${dtPad(d.getMonth()+1)}-${dtPad(d.getDate())}`; }
@@ -623,6 +630,9 @@ async function dtCheckLockAndRender(){
     dtAddRow();
     ewAttachReset('dt');
     ewAttachReset('wfh');
+    ['dtDesignStatic', 'dtDesignVideo', 'dtDesignCarousel', 'dtDesignReason'].forEach(id => {
+      const el = document.getElementById(id); if (el) el.value = '';
+    });
   }
   // Proof files: Extra Working only, while the date is still open.
   const attach = document.getElementById('dtAttachGroup');
@@ -630,6 +640,11 @@ async function dtCheckLockAndRender(){
   // Work images: Daily mode on a work-from-home day only, while still open.
   const wfhAttach = document.getElementById('dtWfhAttachGroup');
   if (wfhAttach) wfhAttach.style.display = (DT_MODE !== 'extra' && DT_WFH && !DT_LOCKED) ? '' : 'none';
+  // Design output: Daily mode, Graphic Design department only, while open.
+  const designGroup = document.getElementById('dtDesignGroup');
+  const showDesignNow = DT_MODE !== 'extra' && dtIsDesign() && !DT_LOCKED;
+  if (designGroup) designGroup.style.display = showDesignNow ? '' : 'none';
+  document.querySelectorAll('.dt-design-th').forEach(th => { th.style.display = showDesignNow ? '' : 'none'; });
   dtRecalcTotal();
 }
 
@@ -686,11 +701,25 @@ function dtAddRow(prefill){
   // still switch. `??` (not `||`) so a duplicated row that deliberately has no
   // department stays empty instead of silently acquiring one.
   const dept = prefill?.dept ?? (ME?.department || '');
+  // Graphic Design only (2026-12-14): a deliverable's type, quantity and
+  // Drive link, on the same row as everything else instead of a separate
+  // end-of-form count.
+  const designCells = dtIsDesign() ? `
+    <td><select class="dt-type">
+      <option value="" ${!prefill?.dtype ? 'selected' : ''}>--select--</option>
+      <option value="static" ${prefill?.dtype==='static'?'selected':''}>Static</option>
+      <option value="video" ${prefill?.dtype==='video'?'selected':''}>Video</option>
+      <option value="carousel" ${prefill?.dtype==='carousel'?'selected':''}>Carousel</option>
+    </select></td>
+    <td><input type="number" min="1" class="dt-qty" value="${prefill?.qty||''}" placeholder="0"/></td>
+    <td><input type="text" class="dt-link" value="${dtEscape(prefill?.link||'')}" placeholder="Drive link"/></td>
+  ` : '';
   tr.innerHTML = `
     <td><select class="dt-client">${dtClientOptions(prefill?.client)}</select></td>
     <td><select class="dt-dept">${dtDeptOptions(dept)}</select></td>
     <td><textarea class="dt-desc" placeholder="What did you do?" spellcheck="true" lang="en">${dtEscape(prefill?.desc||'')}</textarea></td>
     <td><input type="number" min="1" class="dt-time" value="${prefill?.time||''}" placeholder="0" oninput="dtRecalcTotal()"/></td>
+    ${designCells}
     <td><button class="dt-row-btn dt-btn-dup" onclick="dtDupRow(this)">Dup</button></td>
     <td><button class="dt-row-btn dt-btn-del" onclick="dtDelRow(this)">Del</button></td>
   `;
@@ -704,6 +733,9 @@ function dtDupRow(btn){
     dept: tr.querySelector('.dt-dept').value,
     desc: tr.querySelector('.dt-desc').value,
     time: tr.querySelector('.dt-time').value,
+    dtype: tr.querySelector('.dt-type')?.value,
+    qty: tr.querySelector('.dt-qty')?.value,
+    link: tr.querySelector('.dt-link')?.value,
   };
   dtAddRow(prefill);
   dtRecalcTotal();
@@ -734,6 +766,10 @@ function dtReadRows(){
   return dtCheckRows([...document.querySelectorAll('#dtRowsBody tr')].map(tr => ({
     client: tr.querySelector('.dt-client').value, dept: tr.querySelector('.dt-dept').value,
     desc: tr.querySelector('.dt-desc').value, time: tr.querySelector('.dt-time').value,
+    // Graphic Design only (dtIsDesign) — absent from the row template for
+    // everyone else, so these three just read as empty/0 and dtCheckRows
+    // never looks at them.
+    dtype: tr.querySelector('.dt-type')?.value, qty: tr.querySelector('.dt-qty')?.value, link: tr.querySelector('.dt-link')?.value,
   })), entryDate);
 }
 // The rules on raw rows { client (id), dept, desc, time }, shared with the
@@ -746,6 +782,7 @@ function dtReadRows(){
 // never reach the server for other reasons.
 function dtCheckRows(raw, entryDate){
   const out = [];
+  const design = dtIsDesign();
   for (const row of raw) {
     const clientId = String(row.client || '').trim();
     const picked = DT_CLIENTS.find(c => String(c.id) === clientId);
@@ -758,7 +795,22 @@ function dtCheckRows(raw, entryDate){
       showToast('Each row needs Client, Department, Description and Time (>0)','error');
       return null;
     }
-    out.push({ client, clientId: Number(clientId), dept, desc, time });
+    const outRow = { client, clientId: Number(clientId), dept, desc, time };
+    // Graphic Design (2026-12-14): one deliverable per row instead of a
+    // day-level summary — type, quantity and a Drive link, same row the
+    // Client/Description/Time already live on.
+    if (design) {
+      const dtype = String(row.dtype || '').trim();
+      const qty = parseInt(row.qty) || 0;
+      const link = String(row.link || '').trim();
+      if (!['static', 'video', 'carousel'].includes(dtype) || qty <= 0 || !link) {
+        dtLogClientEvent(entryDate, 'row_validation_error', 'Each row needs a Type, Quantity (>0) and Drive Link');
+        showToast('Each row needs a Type, Quantity (>0) and Drive Link','error');
+        return null;
+      }
+      Object.assign(outRow, { dtype, qty, link });
+    }
+    out.push(outRow);
   }
   if (!out.length) {
     dtLogClientEvent(entryDate, 'row_validation_error', 'Add at least 1 row');
@@ -809,10 +861,25 @@ async function dtSubmit(){
     const n = ewAttachList('wfh').length;
     if (n < 3 || n > 5) { showToast('Attach 3 to 5 work images — you are on work from home today.', 'error'); return; }
   }
+  let design = null;
+  if (dtIsDesign()) {
+    // Totals come from the rows themselves (type + qty per row), not a
+    // separate end-of-form count.
+    const totals = read.reduce((t, r) => {
+      const q = Number(r.qty) || 0;
+      if (r.dtype === 'static') t.static += q; else if (r.dtype === 'video') t.video += q; else if (r.dtype === 'carousel') t.carousel += q;
+      return t;
+    }, { static: 0, video: 0, carousel: 0 });
+    design = { reason: (document.getElementById('dtDesignReason')?.value || '').trim() };
+    if (!dtDesignQuotaMet(totals.static, totals.video, totals.carousel) && !design.reason) {
+      showToast("Today's output is below the minimum (3 static, or 1 video + 1 carousel/video, or 2 videos, or 2 carousels) — enter a reason.", 'error');
+      return;
+    }
+  }
   const btn = document.querySelector('.dt-btn-submit');
   btn.disabled = true;
   try {
-    if (await dtSubmitSend(date, read, t => { btn.textContent = t; }, DT_WFH)) {
+    if (await dtSubmitSend(date, read, t => { btn.textContent = t; }, DT_WFH, design)) {
       DT_LOCKED = true;
       await dtCheckLockAndRender();
       await dtLoadHistory();
@@ -826,10 +893,15 @@ async function dtSubmit(){
 // upload that day's work images first and send their ids along — required
 // server-side (3 to 5) whenever isWfhOn() says so, checked there too, not
 // just here, since the server cannot trust a flag the client sent.
-async function dtSubmitSend(date, read, setText, isWfh){
-  const rows = read.map(r => ({
-    client_name: r.client, client_id: r.clientId, department: r.dept, description: r.desc, duration_min: r.time
-  }));
+async function dtSubmitSend(date, read, setText, isWfh, design){
+  const rows = read.map(r => {
+    const row = { client_name: r.client, client_id: r.clientId, department: r.dept, description: r.desc, duration_min: r.time };
+    // Graphic Design (2026-12-14): one deliverable per row — type, quantity,
+    // Drive link — rather than a separate day-level total; the server sums
+    // these itself rather than trusting a client-computed aggregate.
+    if (design) Object.assign(row, { design_type: r.dtype, design_qty: r.qty, design_link: r.link });
+    return row;
+  });
   setText('Submitting...');
   dtLogClientEvent(date, 'attempt_start', `${rows.length} row(s)`);
   try {
@@ -840,7 +912,11 @@ async function dtSubmitSend(date, read, setText, isWfh){
       } catch (e) { showToast('Upload failed: ' + e.message, 'error'); return false; }
       setText('Submitting...');
     }
-    const r = await api('/api/daily-tasks', 'POST', { entry_date: date, rows, attachments });
+    const body = { entry_date: date, rows, attachments };
+    // Only alerts Simran Gurnani on a miss; sent whenever the day's total
+    // (computed server-side from the rows above) turns out to be below it.
+    if (design) { body.design_reason = design.reason; }
+    const r = await api('/api/daily-tasks', 'POST', body);
     if (r.error) { showToast(r.error, 'error'); return false; }
     if (isWfh) ewAttachReset('wfh');
     showToast(`✅ ${r.count} entries submitted${r.submitted_at ? ` at ${r.submitted_at}` : ''}! Confirmation sent on email.`);
@@ -1045,6 +1121,8 @@ async function dtLoadHistory(){
           <span class="pill">${dtEscape(it.client_name)}</span>
           ${it.department ? `<span class="pill" style="background:#dbeafe;color:#1e40af;border-color:#bfdbfe">${dtEscape(it.department)}</span>` : ''}
           <span style="flex:1;min-width:160px">${dtRichDesc(it.description)}</span>
+          ${it.design_type ? `<span class="pill" style="background:#fce7f3;color:#9d174d;border-color:#fbcfe8">${dtEscape(it.design_qty)} ${dtEscape(it.design_type)}</span>` : ''}
+          ${it.design_link ? `<a href="${dtEscape(it.design_link)}" target="_blank" rel="noopener noreferrer" style="font-size:12px">Drive link</a>` : ''}
           <span class="dt-history-time">${it.duration_min} min</span>
         </div>`;
       }

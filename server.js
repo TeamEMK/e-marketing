@@ -9434,9 +9434,11 @@ app.get('/api/daily-tasks/status', requireAuth, async (req, res) => {
 app.get('/api/daily-tasks/mine', requireAuth, async (req, res) => {
   try {
     const hasClientId = await ensureDailyClientIdColumn();
+    const hasDesignCols = await ensureDailyDesignColumns();
     const [rows] = await db.query(
       `SELECT id, DATE_FORMAT(entry_date,'%Y-%m-%d') AS entry_date,
               client_name, ${hasClientId ? 'client_id,' : ''} department, description, duration_min, created_at,
+              ${hasDesignCols ? 'design_type, design_qty, design_link,' : ''}
               DATE_FORMAT(created_at,'%h:%i %p') AS filed_at
        FROM daily_tasks WHERE user_id=?
        ORDER BY entry_date DESC, id DESC LIMIT 200`,
@@ -9527,12 +9529,30 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
     // then taken from Client Master, so it always matches the client picked.
     // A row with only a name (a page opened before this change) is kept as sent.
     const hasClientId = await ensureDailyClientIdColumn();
+    const hasDesignCols = await ensureDailyDesignColumns();
     const ids = [...new Set(rows.map(r => parseInt(r && r.client_id, 10)).filter(n => n > 0))];
     const clientById = new Map();
     if (ids.length) {
       const [cl] = await db.query('SELECT id, name FROM clients WHERE id IN (?)', [ids]);
       for (const c of cl) clientById.set(Number(c.id), c);
     }
+
+    // Graphic Design daily output minimum (2026-12-14, the user's own ask).
+    // The four combinations given — "3 static", "1 video + 1 carousel/video",
+    // "2 videos", "2 carousels" — all reduce to one rule: static never
+    // combines with anything and needs 3 on its own, while video and
+    // carousel are fully interchangeable past the first item, so the real
+    // test is just static>=3 OR (video+carousel)>=2. Gated on the submitter's
+    // own department (users.department), not a row's — this is a per-person
+    // daily target, not a per-client one. One deliverable per row (type,
+    // quantity, Drive link) instead of a separate end-of-form count — the
+    // user's own ask, 2026-12-14 (later): "unko purana format bharne ki need
+    // nhi ho... client name, dept, woh choose karenge kya kiya, qty, drive
+    // link, description, time" — so the totals below are summed from the
+    // rows themselves, never trusted as a client-sent aggregate.
+    const [[submitter]] = await db.query('SELECT department FROM users WHERE id=?', [req.session.userId]);
+    const isDesign = /^graphic design/i.test(String(submitter?.department || '').trim());
+    const designTotals = { static: 0, video: 0, carousel: 0 };
 
     // Validate each row
     const cleanRows = [];
@@ -9550,7 +9570,18 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
         logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'validation_error', message: 'Each row needs client, department, description, and duration > 0', rowCount: rows.length });
         return res.status(400).json({ error: 'Each row needs client, department, description, and duration > 0' });
       }
-      cleanRows.push([req.session.userId, entry_date, client, dept, desc, dur, clientId]);
+      let designType = null, designQty = null, designLink = null;
+      if (isDesign) {
+        designType = String(r.design_type || '').trim().toLowerCase();
+        designQty = parseInt(r.design_qty, 10) || 0;
+        designLink = String(r.design_link || '').trim();
+        if (!['static', 'video', 'carousel'].includes(designType) || designQty <= 0 || !designLink) {
+          logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'validation_error', message: 'Each row needs a Type, Quantity (>0) and Drive Link', rowCount: rows.length });
+          return res.status(400).json({ error: 'Each row needs a Type, Quantity (>0) and Drive Link.' });
+        }
+        designTotals[designType] += designQty;
+      }
+      cleanRows.push([req.session.userId, entry_date, client, dept, desc, dur, clientId, designType, designQty, designLink]);
     }
 
     // Lock check — already submitted for this date?
@@ -9584,13 +9615,33 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
       }
     }
 
-    // Bulk insert
-    await db.query(
-      hasClientId
-        ? `INSERT INTO daily_tasks (user_id, entry_date, client_name, department, description, duration_min, client_id) VALUES ?`
-        : `INSERT INTO daily_tasks (user_id, entry_date, client_name, department, description, duration_min) VALUES ?`,
-      [hasClientId ? cleanRows : cleanRows.map(r => r.slice(0, 6))]
-    );
+    // Quota check, now that every row's qty has been summed above.
+    let designOutput = null;
+    if (isDesign) {
+      const quotaMet = designTotals.static >= 3 || (designTotals.video + designTotals.carousel) >= 2;
+      const reason = String(req.body.design_reason || '').trim();
+      if (!quotaMet && !reason) {
+        logDailyTaskAttempt(req, { entryDate: entry_date, outcome: 'design_quota_reason_required', message: `Below minimum (static=${designTotals.static}, video=${designTotals.video}, carousel=${designTotals.carousel}) and no reason given`, rowCount: rows.length });
+        return res.status(400).json({ error: "Today's output is below the minimum (3 static, or 1 video + 1 carousel/video, or 2 videos, or 2 carousels) — enter a reason." });
+      }
+      designOutput = { staticN: designTotals.static, videoN: designTotals.video, carouselN: designTotals.carousel, quotaMet, reason };
+    }
+
+    // Bulk insert — client_id and the design_* columns are each only in the
+    // column list (and the tuples sliced down to match) when their lazy
+    // ALTER has actually run; cleanRows itself always carries all 10
+    // positions (nulls where a column doesn't apply) so the email HTML
+    // further down can keep reading fixed indexes regardless.
+    const insertCols = ['user_id', 'entry_date', 'client_name', 'department', 'description', 'duration_min'];
+    if (hasClientId) insertCols.push('client_id');
+    if (hasDesignCols) insertCols.push('design_type', 'design_qty', 'design_link');
+    const insertRows = cleanRows.map(r => {
+      const tuple = r.slice(0, 6);
+      if (hasClientId) tuple.push(r[6]);
+      if (hasDesignCols) tuple.push(r[7], r[8], r[9]);
+      return tuple;
+    });
+    await db.query(`INSERT INTO daily_tasks (${insertCols.join(', ')}) VALUES ?`, [insertRows]);
 
     if (wfhAttachments) {
       try {
@@ -9601,6 +9652,37 @@ app.post('/api/daily-tasks', requireAuth, async (req, res) => {
           );
         }
       } catch (e) { console.error('daily_task_wfh_images insert:', e.message); }
+    }
+
+    if (designOutput) {
+      try {
+        if (await ensureDailyDesignOutputTable()) {
+          await db.query(
+            `INSERT INTO daily_design_output (user_id, entry_date, static_count, video_count, carousel_count, quota_met, reason) VALUES (?,?,?,?,?,?,?)`,
+            [req.session.userId, entry_date, designOutput.staticN, designOutput.videoN, designOutput.carouselN, designOutput.quotaMet ? 1 : 0, designOutput.reason || null]
+          );
+        }
+      } catch (e) { console.error('daily_design_output insert:', e.message); }
+
+      // Below minimum: Simran Gurnani gets a WhatsApp — the user's own ask,
+      // "jaise hi submit karenge Simran Gurnani ke paas whatsapp message
+      // jayega". Only on a miss, never on a normal day, so this never
+      // becomes noise she tunes out.
+      if (!designOutput.quotaMet) {
+        try {
+          const [[sim]] = await db.query('SELECT phone FROM users WHERE id=?', [LEAVE_OVERSEER_ID]);
+          const [[doer]] = await db.query('SELECT name FROM users WHERE id=?', [req.session.userId]);
+          if (sim?.phone) {
+            const ddmy = entry_date.split('-').reverse().join('-');
+            const msg = `⚠️ *Daily Design Output Below Minimum*\n\n` +
+              `*Employee:* ${doer?.name || ''}\n*Date:* ${ddmy}\n\n` +
+              `*Today's Output:*\nStatic: ${designOutput.staticN} | Video: ${designOutput.videoN} | Carousel: ${designOutput.carouselN}\n\n` +
+              `*Required (any one):*\n• 3 Static\n• 1 Video + 1 Carousel/Video\n• 2 Videos\n• 2 Carousels\n\n` +
+              `*Reason:* ${designOutput.reason}\n\n— E-Marketing Task Manager`;
+            sendWhatsApp(sim.phone, msg).catch(e => console.error('design quota whatsapp err:', e.message));
+          }
+        } catch (e) { console.error('design quota whatsapp lookup err:', e.message); }
+      }
     }
 
     // Confirmation now goes by EMAIL only — the WhatsApp DM has been retired.
@@ -10147,6 +10229,26 @@ function ensureDailyClientIdColumn() {
     }
   })();
   return _dailyClientIdCol;
+}
+
+// Graphic Design's per-row deliverable (2026-12-14): type, quantity and a
+// Drive link, same lazy-ALTER pattern as client_id above.
+let _dailyDesignCols = null;
+function ensureDailyDesignColumns() {
+  if (!_dailyDesignCols) _dailyDesignCols = (async () => {
+    try {
+      const [cols] = await db.query(`SHOW COLUMNS FROM daily_tasks LIKE 'design_type'`);
+      if (!cols.length) await db.query(
+        `ALTER TABLE daily_tasks ADD COLUMN design_type VARCHAR(20) NULL, ADD COLUMN design_qty INT NULL, ADD COLUMN design_link VARCHAR(500) NULL`);
+      return true;
+    } catch (e) {
+      if (e.code === 'ER_DUP_FIELDNAME') return true;
+      console.error('daily_tasks.design_*:', e.message);
+      _dailyDesignCols = null; // try again on the next request
+      return false;
+    }
+  })();
+  return _dailyDesignCols;
 }
 
 // Renames rows in place: row[nameKey] becomes the brand of the client in
@@ -12206,6 +12308,34 @@ function ensureDailyTaskWfhImagesTable() {
     }
   })();
   return _dailyTaskWfhImagesTable;
+}
+
+// One row per (user, day) Graphic Design filed Daily Task — lazy created on
+// first use, same pattern as the table above.
+let _dailyDesignOutputTable = null;
+function ensureDailyDesignOutputTable() {
+  if (!_dailyDesignOutputTable) _dailyDesignOutputTable = (async () => {
+    try {
+      await db.query(`CREATE TABLE IF NOT EXISTS daily_design_output (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        entry_date DATE NOT NULL,
+        static_count INT NOT NULL DEFAULT 0,
+        video_count INT NOT NULL DEFAULT 0,
+        carousel_count INT NOT NULL DEFAULT 0,
+        quota_met TINYINT(1) NOT NULL DEFAULT 0,
+        reason TEXT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_user_date (user_id, entry_date)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+      return true;
+    } catch (e) {
+      console.error('daily_design_output:', e.message);
+      _dailyDesignOutputTable = null;
+      return false;
+    }
+  })();
+  return _dailyDesignOutputTable;
 }
 
 // IST wall-clock, matching every other date in this system.

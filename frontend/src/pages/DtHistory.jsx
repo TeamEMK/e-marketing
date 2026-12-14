@@ -11,12 +11,16 @@ const DEPT_PILL = 'background:#dbeafe;color:#1e40af;border-color:#bfdbfe';
 const day = d => fmtDate(d) || d;
 const Desc = ({ text }) => <span ref={css('flex:1;min-width:160px')} dangerouslySetInnerHTML={{ __html: legacy('dtRichDesc', text) || '' }} />;
 
-function Entry({ client, department, description, minutes }) {
+const DESIGN_PILL = 'background:#fce7f3;color:#9d174d;border-color:#fbcfe8';
+
+function Entry({ client, department, description, minutes, designType, designQty, designLink }) {
   return (
     <div className="dt-history-row">
       <span className="pill">{client}</span>
       {department ? <span className="pill" ref={css(DEPT_PILL)}>{department}</span> : null}
       <Desc text={description} />
+      {designType ? <span className="pill" ref={css(DESIGN_PILL)}>{`${designQty} ${designType}`}</span> : null}
+      {designLink ? <a href={designLink} target="_blank" rel="noopener noreferrer" ref={css('font-size:12px')}>Drive link</a> : null}
       <span className="dt-history-time">{`${minutes} min`}</span>
     </div>
   );
@@ -39,7 +43,7 @@ function Daily({ rows }) {
           <span className="dt-history-meta">{`${total} min total`}</span>
           {filedAt ? <span className="dt-history-meta">{`filled at ${filedAt}`}</span> : null}
         </div>
-        {items.map((it, i) => <Entry key={i} client={it.client_name} department={it.department} description={it.description} minutes={it.duration_min} />)}
+        {items.map((it, i) => <Entry key={i} client={it.client_name} department={it.department} description={it.description} minutes={it.duration_min} designType={it.design_type} designQty={it.design_qty} designLink={it.design_link} />)}
       </div>
     );
   });
