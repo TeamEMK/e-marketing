@@ -567,9 +567,15 @@ async function init() {
                       (lastPage === 'race' && ME.role !== 'admin') ||
                       (lastPage === 'logs' && ME.role !== 'admin');
       // canSee() too: a deep link is public, so it must not hand someone a page
-      // their role would never show them in the nav.
+      // their role would never show them in the nav. This used to read
+      // `!wanted || canSee(...)`, which skipped the check entirely for a
+      // plain localStorage restore (wanted unset) — exactly the common case,
+      // not the rare one — so logging in as a lower-privileged user on a
+      // browser where someone else last had an admin-only page open (Users,
+      // 2026-12-15, the user's own report) landed straight on it. There is no
+      // case where skipping this check is actually safe, deep link or not.
       if (lastPage && lastPage !== 'dashboard' && !blocked
-          && (!wanted || canSee(lastPage) || lastPage === 'profile')
+          && (canSee(lastPage) || lastPage === 'profile')
           && document.getElementById('page-' + lastPage)) {
         navigate(lastPage);
         // navigate() turns some pages away by role (Daily Reports, Credit
