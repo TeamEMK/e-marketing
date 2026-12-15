@@ -64,12 +64,13 @@ function salMonthName(ym) {
 // isn't just a list) for a click-to-open accordion of every month since
 // joining; "Team Salary" is the calculator exactly as it always was.
 //
-// Both tabs are open to anyone who reaches this page at all — canSeeSalary()
-// (server.js) is a single ungraded grant, same for Payroll Register and
-// Attendance Register, both of which already show everyone with no
-// self/team split of their own. An accountant granted this through Access
-// Control gets Team Salary the same as an admin does (2026-12-14) — there
-// is no narrower "self only" tier to grant instead.
+// (2026-12-15) My Salary needs no grant at all — everyone who reaches this
+// page sees their own row. Team Salary (and Payroll Register/Attendance
+// Register, which still show everyone with no self/team split of their own)
+// stays behind the Access Control grant, ME.canSeeTeamSalary — loadSalaryPage()
+// hides the Team Salary tab entirely and never fetches the employees dropdown
+// for anyone without it, same as Leave Tracker hides Team Leaves from a
+// non-approver.
 let SAL_TAB = 'mine';
 function salSwitchTab(tab) {
   SAL_TAB = tab;
@@ -215,6 +216,19 @@ async function loadSalaryPage() {
     const d = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     monthEl.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   }
+
+  // No Team Salary grant: hide that tab outright and never touch
+  // /api/salary/employees (that route is still guarded team-only server-side,
+  // so fetching it here would just toast a 403 for no reason) — My Salary is
+  // the only tab there is for this person.
+  const teamTab = document.getElementById('salTabTeam');
+  if (!(ME && ME.canSeeTeamSalary)) {
+    if (teamTab) teamTab.style.display = 'none';
+    SAL_TAB = 'mine';
+    salSwitchTab('mine');
+    return;
+  }
+  if (teamTab) teamTab.style.display = '';
 
   if (SAL_EMPLOYEES) { salSwitchTab(SAL_TAB); return; }
   const sel = document.getElementById('salEmp');

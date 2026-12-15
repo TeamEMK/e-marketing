@@ -203,13 +203,16 @@ const PERM_TREE = [
   { page: 'creditcards',  label: 'Credit Card Statement', icon: '💳', enforced: true, grantKey: 'cc_view',
     actions: [{ key: 'cc_edit', label: 'Upload & edit' }],
     adminActions: [{ key: 'cc_admin', label: 'Delete' }] },
-  // Salary Calculator + Payroll Register + Attendance Register, one flag for
-  // all three. Naman specifically (hardcoded, server.js SALARY_VIEWER_IDS)
-  // has it regardless of what is set here. Unlike every other row in this
-  // tree, an admin does NOT get this one for free (reversed 2026-12-14,
-  // canSeeSalary() in server.js) — adminMustGrant says so, which is why
-  // loadUserPerms()/_accPanelView() still surface this one row even on an
-  // admin's otherwise-blank "Full Access" panel. The level comes from its
+  // Team Salary + Payroll Register + Attendance Register, one flag for all
+  // three — NOT the Salary Calculator's My Salary tab, which needs no grant
+  // at all since 2026-12-15 (everyone already sees their own pay elsewhere
+  // in the app; canSeeSalaryFor() in server.js lets your own row through
+  // unconditionally). Naman specifically (hardcoded, server.js
+  // SALARY_VIEWER_IDS) has this regardless of what is set here. Unlike every
+  // other row in this tree, an admin does NOT get this one for free (reversed
+  // 2026-12-14, canSeeSalary() in server.js) — adminMustGrant says so, which
+  // is why loadUserPerms()/_accPanelView() still surface this one row even on
+  // an admin's otherwise-blank "Full Access" panel. The level comes from its
   // own grantKey, salary_view, checked by canSeeSalary() on every route
   // behind these three pages.
   // readOnly: every typed figure (basic salary, advance, extra pay) stays in
@@ -217,7 +220,7 @@ const PERM_TREE = [
   // is nothing here for an Editor/Admin tier to grant — View is the whole
   // permission.
   { page: 'salary',       label: 'Salary & Payroll', icon: '💰', enforced: true, readOnly: true, grantKey: 'salary_view', adminMustGrant: true,
-    note: 'Payroll Register, Salary Calculator (My Salary and Team Salary both) and Attendance Register together. Naman always has this regardless of what is set here; an admin needs this grant too, same as anyone else, since 2026-12-14.',
+    note: 'Team Salary, Payroll Register and Attendance Register together — everyone, grant or not, already sees their own My Salary. Naman always has this regardless of what is set here; an admin needs this grant too, same as anyone else, since 2026-12-14.',
     actions: [] },
   // `grantable:false`: its real gate lives outside this panel, so the dropdown
   // can only take access AWAY, never hand it out. Listed anyway so the feature

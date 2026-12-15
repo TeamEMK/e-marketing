@@ -2357,13 +2357,18 @@ app.get('/api/me', requireAuth, async (req, res) => {
       // EMK Credentials page: for the people on the list, also when an admin
       // opens one of their dashboards with the Dashboard switcher (view as).
       rows[0].canSeeEmkCredentials = BA_CREDENTIALS_VIEWER_IDS.includes(Number(req.session.userId));
-      // The Salary Calculator / Payroll Register / Attendance Register pages.
+      // The Salary Calculator page itself — My Salary needs no grant at all
+      // (2026-12-15), so this is really just "not impersonating", same reason
+      // the route behind it (canSeeSalaryFor) allows your own row regardless.
       // Deliberately NOT extended to an admin who is "viewing as" one of
-      // these people, unlike the line above: that would hand everyone's pay
-      // to anyone who can use the Dashboard switcher. The route behind each
-      // page makes the same check (canSeeSalary), so this only hides a page
-      // that would refuse to load anyway.
-      rows[0].canSeeSalary = await canSeeSalary(req.session);
+      // these people, unlike the canSeeEmkCredentials line above: that would
+      // hand everyone's pay to anyone who can use the Dashboard switcher.
+      rows[0].canSeeSalary = !req.session.impersonatedBy;
+      // Team Salary / Payroll Register / Attendance Register — the bundle
+      // that DOES still need Naman's hardcoded id or an Access Control grant.
+      // The route behind each page makes the same check (canSeeSalary), so
+      // this only hides a page/tab that would refuse to load anyway.
+      rows[0].canSeeTeamSalary = await canSeeSalary(req.session);
       // Approvals → Salary Slip tab: Simran Gurnani (the fixed approver, same
       // id Extra Working escalates to) or an admin — nobody else files a
       // decision an admin's own download never needed in the first place.
@@ -2378,6 +2383,7 @@ app.get('/api/me', requireAuth, async (req, res) => {
       rows[0].canSeeEmkCredentials = false;
       rows[0].canReviewSalarySlipRequests = false;
       rows[0].canSeeSalary = false;
+      rows[0].canSeeTeamSalary = false;
     }
     try {
       const [[pd]] = await db.query('SELECT cm_priority_dept FROM users WHERE id=?', [req.session.userId]);
@@ -8899,6 +8905,22 @@ async function canSeeSalary(session) {
   if (SALARY_VIEWER_IDS.includes(Number(session.userId))) return true;
   return hasSalaryGrant(session.userId);
 }
+// Whether this session may see a SPECIFIC employee's salary (My Salary tab,
+// and its slip-request flow). Everyone already sees their own pay elsewhere
+// in the app (a downloaded payslip, Profile), so unlike canSeeSalary() above
+// — which is Team Salary, Payroll Register and Attendance Register, where
+// one grant covers all three and shows every employee's figures — seeing
+// your OWN row needs no grant at all. The user's own words, 2026-12-15: "user
+// aur sabhi admin sirf my salary dekh sakta hai, attendance ya payroll nahi
+// — agar main kisi ko access dena chahu Team Salary/Attendance/Payroll ka,
+// toh de sakun." Still refused outright during impersonation, same as
+// canSeeSalary — "your own row" must mean the real session's id, not
+// whoever the Dashboard switcher is currently viewing as.
+async function canSeeSalaryFor(session, employeeId) {
+  if (session.impersonatedBy) return false;
+  if (Number(employeeId) === Number(session.userId)) return true;
+  return canSeeSalary(session);
+}
 const PR_APPROVER_KEY = 'payment_approver_ids';
 
 // Same idea as PEOPLE_SETTINGS — a fixed set of people stored in app_settings —
@@ -13038,12 +13060,14 @@ require('./backend/routes/emk-credentials')(app, {
 // Salary Calculator / Payroll Register / Attendance Register — a month's pay
 // from approved leave, WFH and extra working. Naman always has it
 // (SALARY_VIEWER_IDS); anyone else now goes through canSeeSalary(), which
-// also honours an Access Control grant (2026-12-12). Reads leave_requests;
+// also honours an Access Control grant (2026-12-12). My Salary (your own
+// row) needs neither (2026-12-15, canSeeSalaryFor). Reads leave_requests;
 // writes nothing, and stores no salary: the amount is typed in on the page.
 require('./backend/routes/salary')(app, {
   db,
   requireAuth,
   canSeeSalary,
+  canSeeSalaryFor,
 });
 
 // Salary slip download, gated behind Simran Gurnani's approval for everyone
@@ -13052,7 +13076,7 @@ require('./backend/routes/salary')(app, {
 require('./backend/routes/salary-slip-requests')(app, {
   db,
   requireAuth,
-  canSeeSalary,
+  canSeeSalaryFor,
   approverId: LEAVE_OVERSEER_ID,
   sendMail,
   waTextToEmailHtml,

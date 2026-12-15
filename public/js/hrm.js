@@ -1360,13 +1360,15 @@ function navigate(page, el) {
   if (page === 'composemail' && ME.role !== 'admin') return;
   // EMK Credentials — only for whom the server set canSeeEmkCredentials
   if (page === 'emkcreds' && !ME.canSeeEmkCredentials) return;
-  // Salary Calculator — only for whom the server set canSeeSalary; both routes
-  // behind it make the same check
+  // Salary Calculator — reachable by anyone not impersonating (My Salary
+  // needs no grant since 2026-12-15); Team Salary itself stays gated inside
+  // the page by ME.canSeeTeamSalary (salary.js's loadSalaryPage).
   if (page === 'salary' && !ME.canSeeSalary) return;
-  // Payroll Register — the same flag, and its route makes the same check
-  if (page === 'payroll' && !ME.canSeeSalary) return;
-  // Attendance Register — the same flag, and its route makes the same check
-  if (page === 'attendance-register' && !ME.canSeeSalary) return;
+  // Payroll Register — everyone's data, still behind the Access Control
+  // grant, and its route makes the same check.
+  if (page === 'payroll' && !ME.canSeeTeamSalary) return;
+  // Attendance Register — the same grant, and its route makes the same check.
+  if (page === 'attendance-register' && !ME.canSeeTeamSalary) return;
   // Daily Reports — admin only; every endpoint behind it is requireAdmin
   if (page === 'dailyreports' && ME.role !== 'admin') return;
   // Credit Cards — server-side viewer list decides, Access Control can revoke

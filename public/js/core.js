@@ -450,18 +450,18 @@ async function init() {
     // it is revocable per user from Access Control.
     const prNav = document.getElementById('nav-paymentreq');
     if (prNav) prNav.style.display = canSee('paymentreq') ? 'flex' : 'none';
-    // Salary Calculator nav — ME.canSeeSalary is set by /api/me from
-    // SALARY_VIEWER_IDS and cannot be granted through Access Control, so this
-    // one flag is the whole rule. An admin "viewing as" one of those people
-    // does not get it; the server clears the flag for them.
+    // Salary Calculator nav — My Salary needs no grant at all (2026-12-15),
+    // so ME.canSeeSalary is really just "not impersonating" now; it still
+    // hides the page while viewing someone else's dashboard, same as before.
     const salNav = document.getElementById('nav-salary');
     if (salNav) salNav.style.display = (ME && ME.canSeeSalary) ? 'flex' : 'none';
-    // Payroll Register — the accountant's month-wide sheet, same single flag.
+    // Payroll Register — the accountant's month-wide sheet, everyone's data,
+    // still behind the Access Control grant (ME.canSeeTeamSalary).
     const prNav2 = document.getElementById('nav-payroll');
-    if (prNav2) prNav2.style.display = (ME && ME.canSeeSalary) ? 'flex' : 'none';
-    // Attendance Register — everyone's day-by-day month view, same single flag.
+    if (prNav2) prNav2.style.display = (ME && ME.canSeeTeamSalary) ? 'flex' : 'none';
+    // Attendance Register — everyone's day-by-day month view, same grant.
     const arNav = document.getElementById('nav-attendance-register');
-    if (arNav) arNav.style.display = (ME && ME.canSeeSalary) ? 'flex' : 'none';
+    if (arNav) arNav.style.display = (ME && ME.canSeeTeamSalary) ? 'flex' : 'none';
     refreshNavGroupVisibility();
 
     // Mirror the sidebar into the mobile bottom tab bar, and keep it in sync

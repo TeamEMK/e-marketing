@@ -1,20 +1,21 @@
 // Salary slip download — gated behind Simran Gurnani's approval for everyone
 // except an admin. An admin downloads a salary slip straight off the Salary
-// Calculator, same as always; anyone else who can reach that page (Naman's
-// hardcoded id, or an Access Control grant — see canSeeSalary in server.js)
-// has to ask first. The user's own words, 2026-12-14: "request jayegi Simran
-// Gurnani ko, jab wo allow karegi tab print/download ka option ayega."
+// Calculator, same as always; anyone else who can reach that employee's row
+// (their own, always; anyone else's needs Naman's hardcoded id or an Access
+// Control grant — see canSeeSalaryFor in server.js) has to ask first. The
+// user's own words, 2026-12-14: "request jayegi Simran Gurnani ko, jab wo
+// allow karegi tab print/download ka option ayega."
 //
 // Scoped to (employee_id, month), not to who asked: once Simran approves a
 // slip for Abhishek Jain / November 2026, that combination stays downloadable
-// for anyone who can reach the page — there is no "my own requests only"
-// angle to this, matching how Payroll Register/Attendance Register already
-// let any salary viewer see any employee's month.
+// for anyone who can reach that employee's row — there is no "my own
+// requests only" angle to this, matching how Payroll Register/Attendance
+// Register already let any Team Salary viewer see any employee's month.
 //
 // Surfaced in the Approvals page's own "Salary Slip" tab, the same place
 // Simran already checks for Extra Working — not a new place to look.
 module.exports = function registerSalarySlipRequestRoutes(app, deps) {
-  const { db, requireAuth, canSeeSalary, approverId, sendMail, waTextToEmailHtml } = deps;
+  const { db, requireAuth, canSeeSalaryFor, approverId, sendMail, waTextToEmailHtml } = deps;
 
   let _tableReady = null;
   function ensureTable() {
@@ -44,11 +45,6 @@ module.exports = function registerSalarySlipRequestRoutes(app, deps) {
 
   const monthRe = /^\d{4}-(0[1-9]|1[0-2])$/;
 
-  const guard = async (req, res) => {
-    if (await canSeeSalary(req.session)) return false;
-    res.status(403).json({ error: 'Not available for your account' });
-    return true;
-  };
   // Only Simran (approverId) or an admin decides a request — same shape as
   // the Extra Working "this now waits for Simran Gurnani" rule.
   const approverGuard = (req, res) => {
@@ -59,11 +55,13 @@ module.exports = function registerSalarySlipRequestRoutes(app, deps) {
 
   // Status for the Salary Calculator's own button: none | pending | approved | rejected.
   app.get('/api/salary/slip-request-status', requireAuth, async (req, res) => {
-    if (await guard(req, res)) return;
     const employeeId = Number(req.query.employeeId);
     const month = String(req.query.month || '');
     if (!Number.isInteger(employeeId) || employeeId <= 0 || !monthRe.test(month)) {
       return res.status(400).json({ error: 'Pick an employee and a month' });
+    }
+    if (!(await canSeeSalaryFor(req.session, employeeId))) {
+      return res.status(403).json({ error: 'Not available for your account' });
     }
     try {
       if (!(await ensureTable())) return res.json({ status: 'none' });
@@ -81,11 +79,13 @@ module.exports = function registerSalarySlipRequestRoutes(app, deps) {
   // employee+month is not duplicated — the caller just gets told what is
   // already true.
   app.post('/api/salary/slip-request', requireAuth, async (req, res) => {
-    if (await guard(req, res)) return;
     const employeeId = Number(req.body.employeeId);
     const month = String(req.body.month || '');
     if (!Number.isInteger(employeeId) || employeeId <= 0 || !monthRe.test(month)) {
       return res.status(400).json({ error: 'Pick an employee and a month' });
+    }
+    if (!(await canSeeSalaryFor(req.session, employeeId))) {
+      return res.status(403).json({ error: 'Not available for your account' });
     }
     try {
       if (!(await ensureTable())) return res.status(500).json({ error: 'Could not file the request. Please try again.' });

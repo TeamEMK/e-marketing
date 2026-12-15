@@ -1,7 +1,8 @@
 // ══════════════════════════════════════════════════════
 // 📋 ATTENDANCE REGISTER — everyone's day-by-day month, in one calendar grid.
 // backend/routes/salary.js, /api/salary/attendance-register. Same viewer
-// gate as Salary Calculator / Payroll Register: ME.canSeeSalary only.
+// gate as Team Salary / Payroll Register: ME.canSeeTeamSalary (2026-12-15 —
+// My Salary split off and needs no grant, this page still does).
 //
 // View only, on purpose: the server has no honest in/out time to show (the
 // biometric punches are not mapped to ERP user ids yet -- see the note on

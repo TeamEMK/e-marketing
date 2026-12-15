@@ -274,12 +274,14 @@ function weekOffsFor(year, month) {
 }
 
 module.exports = function registerSalaryRoutes(app, deps) {
-  const { db, requireAuth, canSeeSalary } = deps;
+  const { db, requireAuth, canSeeSalary, canSeeSalaryFor } = deps;
 
   // canSeeSalary (server.js) covers Naman's hardcoded id, refuses outright
   // during impersonation (the Dashboard switcher makes req.session.userId the
   // employee's, and without that check every admin could reach everyone's pay
   // through it), and also honours an Access Control grant for anyone else.
+  // Used by the employees list and Payroll/Attendance Register — pages that
+  // show EVERYONE, so there is no "it's just my own row" exception to make.
   const guard = async (req, res) => {
     if (await canSeeSalary(req.session)) return false;
     res.status(403).json({ error: 'Not available for your account' });
@@ -501,9 +503,10 @@ module.exports = function registerSalaryRoutes(app, deps) {
   });
 
   // The calculation. Reads only; the salary comes in with the request.
+  // Serves BOTH My Salary (userId is always the caller's own) and Team Salary
+  // (userId can be anyone) — canSeeSalaryFor allows your own row unconditionally
+  // and falls back to the full canSeeSalary() grant for anyone else's.
   app.get('/api/salary/calculate', requireAuth, async (req, res) => {
-    if (await guard(req, res)) return;
-
     const userId = Number(req.query.userId);
     const year = Number(req.query.year);
     const month = Number(req.query.month);
@@ -511,6 +514,9 @@ module.exports = function registerSalaryRoutes(app, deps) {
 
     if (!Number.isInteger(userId) || userId <= 0) {
       return res.status(400).json({ error: 'Pick an employee' });
+    }
+    if (!(await canSeeSalaryFor(req.session, userId))) {
+      return res.status(403).json({ error: 'Not available for your account' });
     }
     if (!Number.isInteger(year) || year < 2000 || year > 2100 ||
         !Number.isInteger(month) || month < 1 || month > 12) {
