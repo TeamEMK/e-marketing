@@ -15,85 +15,110 @@
   animation-delay:.8s; }
 @keyframes td-blink { from { opacity:.35; } to { opacity:1; } }
 @media (prefers-reduced-motion: reduce) { .td-lights { animation:none; } }
-/* Santa's sleigh, flown all over the page from js/themes/christmas.js (transform set every frame) */
-.td-sleigh { left:0; top:0; width:400px; filter:drop-shadow(0 6px 8px rgba(0,0,0,.25)); }
-/* the reindeer gallop: front legs reach forward as the hind legs drive back, then both gather;
-   the body bobs and the head nods on the same beat (each animal's delay is set inline) */
-.rd-deer { animation:rd-bob .62s ease-in-out infinite alternate; }
-@keyframes rd-bob { from { transform:translateY(0); } to { transform:translateY(-3px); } }
-.rd-fl, .rd-hl { transform-box:fill-box; transform-origin:50% 0; animation:.62s ease-in-out infinite alternate; }
-.rd-fl { animation-name:rd-front; }
-.rd-hl { animation-name:rd-hind; }
-@keyframes rd-front { from { transform:rotate(28deg); } to { transform:rotate(-38deg); } }
-@keyframes rd-hind { from { transform:rotate(-30deg); } to { transform:rotate(26deg); } }
-.rd-head { transform-box:fill-box; transform-origin:0 100%; animation:rd-nod .62s ease-in-out infinite alternate; }
-@keyframes rd-nod { from { transform:rotate(2deg); } to { transform:rotate(-3deg); } }
-/* Rudolph's nose glows */
-.rd-glow { animation:rd-glow 1s ease-in-out infinite alternate; }
-@keyframes rd-glow { from { opacity:.35; } to { opacity:1; } }
-.sl-wave { transform-box:view-box; transform-origin:74px 42px; animation:sl-wave .6s ease-in-out infinite alternate; }
-@keyframes sl-wave { from { transform:rotate(-14deg); } to { transform:rotate(18deg); } }
+/* Santa's sleigh (a cartoon painting), flown all over the page from js/themes/christmas.js (transform set every frame;
+   the picture itself is turned round with scaleX when he flies left, so the gentle bob uses `translate`) */
+.td-sleigh { left:0; top:0; width:360px; filter:drop-shadow(0 8px 10px rgba(0,0,0,.22)); transition:opacity .6s ease; }
+.td-sleigh img { animation:xm-fly 1.3s ease-in-out infinite alternate; }
+@keyframes xm-fly { from { translate:0 0; } to { translate:0 -5px; } }
 /* his speech bubble */
 .sl-say { left:0; top:0; width:max-content; white-space:nowrap; font:700 14px/1.2 'Inter',sans-serif; color:#B91C1C; background:#fff; padding:7px 12px;
   border-radius:14px; border:2px solid #DC2626; box-shadow:0 4px 12px rgba(0,0,0,.15); opacity:0; transition:opacity .3s; }
 .sl-say::after { content:''; position:absolute; left:18px; bottom:-8px; border:7px solid transparent; border-top-color:#DC2626; border-bottom:0; }
 .sl-say.sl-show { opacity:1; }
-@media (prefers-reduced-motion: reduce) { .rd-deer, .rd-fl, .rd-hl, .rd-head, .rd-glow, .sl-wave { animation:none; } }
-/* the Christmas tree, bottom-left: twinkling fairy lights and a glowing star */
-.td-xtree { left:74px; bottom:0; width:150px; filter:drop-shadow(0 4px 6px rgba(0,0,0,.25)); transition:translate .3s var(--ease); }
-.sidebar:hover ~ #themeDecor .td-xtree { translate:172px 0; }
-.xt-light { animation:xt-twinkle 1.4s ease-in-out infinite alternate; }
-@keyframes xt-twinkle { from { opacity:.2; } to { opacity:1; } }
-.xt-glow { transform-box:fill-box; transform-origin:center; animation:xt-glow 1.8s ease-in-out infinite alternate; }
-@keyframes xt-glow { from { opacity:.45; transform:scale(.88); } to { opacity:1; transform:scale(1.15); } }
-@media (prefers-reduced-motion: reduce) { .xt-light, .xt-glow { animation:none; } .td-xtree { transition:none; } }
-/* "Tap anywhere to play the song" (christmas.js): shown above the tree while the browser holds the song back
+/* hidden while Santa is at the house, so there are never two of him */
+.td-sleigh.xm-away, .sl-say.xm-away { opacity:0 !important; }
+@media (prefers-reduced-motion: reduce) { .td-sleigh img { animation:none; } }
+
+/* The foot of the page (js/themes/christmas.js): a floor of snow (.xm-band) with room at the end of the page, the
+   snowman on the left, and the stage: the cottage (.xm-house) with Santa on its chimney (.xm-chim, which cuts him
+   off at the chimney's mouth so he can sink in), and the room inside (.xm-room): fireplace, tree, the present,
+   Santa tiptoeing and the children. Classes on the stage drive the story: xm-roof / xm-down (Santa on the chimney
+   / sunk into it), xm-in, xm-walk, xm-back, xm-moving (Santa in the room), xm-present, xm-day (morning),
+   xm-kids-in, xm-happy (the children). The snowman is draggable (.td-drag). */
+.xm-band { position:absolute; left:60px; right:0; bottom:0; height:190px; pointer-events:none;
+  background:
+    radial-gradient(160px 26px at 12% 62px, rgba(255,255,255,.95), transparent 70%),
+    radial-gradient(220px 30px at 48% 58px, rgba(255,255,255,.9), transparent 70%),
+    radial-gradient(180px 26px at 84% 64px, rgba(255,255,255,.95), transparent 70%),
+    linear-gradient(180deg, rgba(243,248,244,0) 0, rgba(255,255,255,.9) 36%, #EAF4FF 100%); }
+:root.xm-band-on .main { padding-bottom:200px; }
+.sidebar:hover ~ #themeDecor .xm-band { left:232px; }
+.xm-snowman { left:72px; bottom:4px; width:118px; filter:drop-shadow(0 6px 6px rgba(30,64,175,.18)); transition:translate .3s var(--ease); }
+.xm-snowman img { transform-origin:50% 100%; animation:xm-sway 2.4s ease-in-out infinite alternate; }
+@keyframes xm-sway { from { transform:rotate(-2deg); } to { transform:rotate(2deg); } }
+.sidebar:hover ~ #themeDecor .xm-snowman { translate:172px 0; }
+.xm-stage { position:absolute; left:206px; bottom:0; width:620px; height:250px; pointer-events:none; transition:translate .3s var(--ease); }
+.sidebar:hover ~ #themeDecor .xm-stage { translate:172px 0; }
+.xm-stage img { display:block; width:100%; height:auto; }
+.xm-house { position:absolute; left:0; bottom:2px; width:210px; filter:drop-shadow(0 6px 8px rgba(0,0,0,.25)); }
+/* the chimney's mouth is 78% along the cottage, a hair below its top; this box ends there */
+.xm-chim { position:absolute; left:129px; bottom:138px; width:70px; height:80px; overflow:hidden; }
+.xm-roofsanta { position:absolute; left:5px; bottom:0; width:60px; transform:translateY(84px); transition:transform .7s ease-in; }
+.xm-roof .xm-roofsanta { transform:none; transition:transform .7s cubic-bezier(.34,1.56,.64,1); }
+.xm-roof.xm-down .xm-roofsanta { transform:translateY(84px); transition:transform 1.2s ease-in; }
+.xm-roof:not(.xm-down) .xm-roofsanta img { transform-origin:50% 100%; animation:xm-wave .5s ease-in-out infinite alternate; }
+@keyframes xm-wave { from { transform:rotate(-3deg); } to { transform:rotate(3deg) translateY(-2px); } }
+/* the room: warm and dark at night, bright in the morning (its ::before fades in over the night colours) */
+.xm-room { position:absolute; left:222px; bottom:2px; width:380px; height:170px; overflow:hidden; border-radius:18px;
+  background:linear-gradient(180deg,#3B3680,#1E1B4B); box-shadow:0 0 0 3px #8B5A2B, 0 10px 24px -10px rgba(0,0,0,.45); }
+.xm-room::before { content:''; position:absolute; inset:0; opacity:0; transition:opacity 1.6s ease; background:linear-gradient(180deg,#FFF7D6,#FFE2A6); }
+.xm-day .xm-room::before { opacity:1; }
+.xm-room::after { content:''; position:absolute; left:0; right:0; bottom:0; height:16px; background:linear-gradient(180deg,#A8703A,#7A4A1F); }
+.xm-p { position:absolute; z-index:1; }
+.xm-fire { left:6px; bottom:12px; width:110px; }
+.xm-fire img { animation:xm-flicker 1.1s ease-in-out infinite alternate; }
+@keyframes xm-flicker { from { filter:brightness(.96); } to { filter:brightness(1.1) drop-shadow(0 0 8px rgba(255,160,40,.55)); } }
+.xm-tree { left:290px; bottom:12px; width:80px; }
+.xm-gift { left:168px; bottom:12px; width:70px; opacity:0; transform:scale(.3); transform-origin:50% 100%; transition:opacity .4s ease, transform .6s cubic-bezier(.34,1.8,.5,1); }
+.xm-present .xm-gift { opacity:1; transform:none; }
+/* Santa in the room: he steps out of the fireplace, tiptoes to the tree and back (his picture faces right, so it is turned round on the way back) */
+.xm-rsanta { left:30px; bottom:12px; width:60px; opacity:0; transform:scale(.5); transform-origin:50% 100%; z-index:2;
+  transition:opacity .5s ease, transform .5s ease, translate 2.2s linear; }
+.xm-in .xm-rsanta { opacity:1; transform:none; }
+.xm-walk .xm-rsanta { translate:130px 0; }
+.xm-back .xm-rsanta img { transform:scaleX(-1); }
+.xm-moving .xm-rsanta img { transform-origin:50% 100%; animation:xm-tiptoe .35s ease-in-out infinite alternate; }
+.xm-back.xm-moving .xm-rsanta img { animation-name:xm-tiptoe-b; }
+@keyframes xm-tiptoe { from { transform:translateY(0) rotate(-2deg); } to { transform:translateY(-4px) rotate(2deg); } }
+@keyframes xm-tiptoe-b { from { transform:scaleX(-1) translateY(0) rotate(-2deg); } to { transform:scaleX(-1) translateY(-4px) rotate(2deg); } }
+/* the children shuffle in from the right, yawning, then see the present and jump for joy */
+.xm-kids { left:150px; bottom:10px; width:130px; z-index:3; opacity:0; translate:200px 0; transition:opacity .5s ease, translate 2.6s ease-out; }
+.xm-kids-in .xm-kids { opacity:1; translate:0 0; }
+.xm-kids .xm-jump { position:absolute; left:0; top:0; opacity:0; }
+.xm-happy .xm-kids .xm-wake { opacity:0; }
+.xm-happy .xm-kids .xm-jump { opacity:1; transform-origin:50% 100%; animation:xm-hop .42s ease-in-out infinite alternate; }
+@keyframes xm-hop { from { transform:translateY(0); } to { transform:translateY(-14px) rotate(1.5deg); } }
+/* what Santa and the children say, over their heads */
+.xm-say { position:absolute; z-index:4; white-space:nowrap; pointer-events:none; opacity:0; transform:translateX(-50%) scale(.4);
+  font:800 13px/1 'Inter',sans-serif; color:#B91C1C; padding:7px 12px; border-radius:12px; background:#fff;
+  box-shadow:0 0 0 1.5px #DC2626, 0 6px 14px -6px rgba(0,0,0,.35); transition:opacity .25s, transform .3s cubic-bezier(.34,1.56,.64,1); }
+.xm-say::after { content:''; position:absolute; left:50%; top:100%; margin-left:-5px; border:5px solid transparent; border-top-color:#fff; }
+.xm-say.xm-saying { opacity:1; transform:translateX(-50%) scale(1); }
+.xm-say-r { left:164px; bottom:214px; }
+.xm-say-k { left:410px; bottom:178px; color:#1E3A8A; box-shadow:0 0 0 1.5px #3B82F6, 0 6px 14px -6px rgba(0,0,0,.35); }
+/* the wish from the E-Marketing family, after the children's joy */
+.xm-wish { position:absolute; left:50%; bottom:214px; z-index:3; pointer-events:none; text-align:center; white-space:nowrap; opacity:0;
+  transform:translateX(-50%) scale(.5); padding:12px 28px 13px; border-radius:20px; color:#fff;
+  background:linear-gradient(135deg,#B91C1C,#DC2626 45%,#15803D);
+  box-shadow:0 0 0 3px rgba(255,255,255,.95), 0 0 40px rgba(220,38,38,.45), 0 16px 34px -12px rgba(0,0,0,.45); }
+.xm-wish b { display:block; font:700 15px/1.3 'Nirmala UI','Mangal','Noto Sans Devanagari','Inter',sans-serif; color:#FEE2E2; }
+.xm-wish span { display:block; font:800 26px/1.3 'Inter',sans-serif; text-shadow:0 2px 8px rgba(0,0,0,.35); }
+.xm-wish.xm-wish-on { animation:xm-wish 8s ease-out forwards; }
+@keyframes xm-wish { 0% { opacity:0; transform:translateX(-50%) scale(.5); } 8% { opacity:1; transform:translateX(-50%) scale(1.08); } 13% { transform:translateX(-50%) scale(1); }
+  85% { opacity:1; transform:translateX(-50%) scale(1); } 100% { opacity:0; transform:translateX(-50%) translateY(-10px) scale(.96); } }
+@media (prefers-reduced-motion: reduce) {
+  .xm-snowman img, .xm-fire img, .xm-roofsanta img, .xm-moving .xm-rsanta img, .xm-happy .xm-kids .xm-jump { animation:none !important; }
+  .xm-roofsanta, .xm-rsanta, .xm-gift, .xm-kids, .xm-stage, .xm-snowman, .xm-room::before { transition:none; }
+}
+/* "Tap anywhere to play the song" (christmas.js): shown above the snowman while the browser holds the song back
    until the page has been clicked or touched; it takes no taps itself, any tap on the page starts the song */
-.xm-tap { position:absolute; left:78px; bottom:220px; z-index:3; pointer-events:none; white-space:nowrap; opacity:0; transform:translateY(6px);
+.xm-tap { position:absolute; left:78px; bottom:200px; z-index:3; pointer-events:none; white-space:nowrap; opacity:0; transform:translateY(6px);
   font:600 12px/1 'Inter',sans-serif; color:#B91C1C; padding:7px 12px; border-radius:999px; background:#fff;
   box-shadow:0 0 0 1.5px #DC2626, 0 6px 14px -6px rgba(0,0,0,.3); transition:opacity .3s, transform .3s, translate .3s var(--ease); }
 .xm-tap.xm-tap-on { opacity:1; transform:none; animation:xm-tap 1.4s ease-in-out infinite alternate; }
 @keyframes xm-tap { to { box-shadow:0 0 0 1.5px #F5C518, 0 0 16px rgba(245,197,24,.8); } }
 .sidebar:hover ~ #themeDecor .xm-tap { translate:172px 0; }
 @media (prefers-reduced-motion: reduce) { .xm-tap.xm-tap-on { animation:none; } }
-
-/* Christmas Eve by the tree: Santa down the chimney, a present, a teddy (js/themes/christmas.js) */
-.xs-house { left:240px; bottom:0; width:200px; filter:drop-shadow(0 4px 6px rgba(0,0,0,.2)); transition:translate .3s var(--ease); }
-.sidebar:hover ~ #themeDecor .xs-house { translate:172px 0; }
-.td-sleigh, .sl-say { transition:opacity .6s ease; }
-.td-sleigh.xs-away, .sl-say.xs-away { opacity:0 !important; }
-.xs-santa { transform-box:view-box; transform:translateY(-150px); transition:transform 1.1s cubic-bezier(.3,.8,.4,1); }
-.xs-roof .xs-santa { transform:none; }
-.xs-roof.xs-down .xs-santa { transform:translateY(46px); transition-duration:1.2s; transition-timing-function:ease-in; }
-.xs-bye .xs-santa { transform:none; transition-duration:.6s; }
-.xs-gone .xs-santa { transform:translate(60px,-170px); transition:transform 1.1s ease-in; }
-.xs-wave { transform-box:view-box; transform-origin:151px 14px; }
-.xs-bye .xs-wave { animation:xs-wave .3s ease-in-out infinite alternate; }
-@keyframes xs-wave { to { transform:rotate(-30deg); } }
-.xs-win { transition:fill 1.2s ease; }
-.xs-morning .xs-win { fill:#BFDBFE; }
-.xs-sleep { transition:opacity .6s ease; }
-.xs-morning .xs-sleep { opacity:0; }
-.xs-gift { opacity:0; transform-box:view-box; transform-origin:179px 162px; transform:scale(.2); transition:opacity .4s ease, transform .5s cubic-bezier(.3,1.6,.5,1); }
-.xs-gift-in .xs-gift { opacity:1; transform:none; }
-.xs-lid { transform-box:view-box; transform-origin:166px 140px; transition:transform .5s cubic-bezier(.3,1.6,.5,1); }
-.xs-open .xs-lid { transform:translate(-6px,-14px) rotate(-35deg); }
-.xs-teddy { transform-box:view-box; transform:translateY(16px); opacity:0; transition:transform .6s cubic-bezier(.3,1.6,.5,1) .15s, opacity .2s ease .15s; }
-.xs-open .xs-teddy { transform:translateY(-6px); opacity:1; }
-.xs-kid { opacity:0; transform-box:view-box; transform:translateX(-30px); transition:opacity .4s ease, transform 1.2s ease-out; }
-.xs-morning .xs-kid { opacity:1; transform:none; }
-.xs-open .xs-kid { animation:xs-jump .35s ease-in-out 4 alternate .2s; }
-@keyframes xs-jump { to { transform:translateY(-8px); } }
-.xs-say { position:absolute; transform:translateX(-50%) scale(.5); opacity:0; white-space:nowrap; pointer-events:none; padding:3px 10px; border-radius:12px;
-  background:#fff; color:#B91C1C; font:700 13px/1.3 'Inter',sans-serif; box-shadow:0 2px 6px rgba(0,0,0,.18); transition:opacity .25s ease, transform .25s ease; }
-.xs-say.on { opacity:1; transform:translateX(-50%) scale(1); }
-.xs-say-k { left:35%; bottom:30%; color:#1E3A8A; }
-.xs-morning .xs-say-k { left:76%; bottom:42%; }
-.xs-say-s { left:62%; bottom:104%; background:#DC2626; color:#fff; }
-.xs-wish { position:absolute; left:50%; bottom:112%; transform:translateX(-50%) translateY(10px); opacity:0; white-space:nowrap; pointer-events:none;
-  font:800 26px/1.1 'Inter',sans-serif; color:#B91C1C; text-shadow:0 2px 0 #fff, 0 0 12px rgba(255,255,255,.9); transition:opacity .8s ease, transform .8s ease; }
-.xs-done .xs-wish { opacity:1; transform:translateX(-50%); }
-@media (prefers-reduced-motion: reduce) { .xs-house, .xs-house * { transition:none !important; animation:none !important; } }
 
 /* Christmas skin: snow on everything. Only under data-theme="christmas". */
 /* snowflakes drifting over the page, a frosty light from above */
