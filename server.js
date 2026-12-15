@@ -10706,16 +10706,23 @@ function ensureHodApprovedColumns() {
 const EW_NEEDS_HOD_SQL = `(lr.leave_type='extra_working' AND lr.hod_approved_by IS NULL AND lr.sole_approver=0
   AND COALESCE(u.user_role, u.role, 'user') NOT IN ('hod','pc','admin'))`;
 
-// The Profile switch. Only Naman gets `eligible`, so only he sees it.
+// The Profile switch. Only Naman gets `eligible`, so only he sees it — and
+// only on his own real login, not through the Dashboard switcher's "View as"
+// (2026-12-15, the user's own report off a screenshot: viewing Naman's
+// profile that way showed it too). Unlike the salary pages, which were
+// deliberately opened up to full "View as" parity the same day, this switch
+// changes where NAMAN'S OWN Extra Working requests get routed — a setting
+// meant to be touched only by Naman himself acting as himself, not an admin
+// who merely switched into his dashboard to look around.
 app.get('/api/profile/extra-working-route', requireAuth, async (req, res) => {
-  const eligible = Number(req.session.userId) === EW_SIMRAN_ONLY_USER_ID;
+  const eligible = !req.session.impersonatedBy && Number(req.session.userId) === EW_SIMRAN_ONLY_USER_ID;
   if (!eligible) return res.json({ eligible: false, on: false, applied_at: '', decided_at: '' });
   res.json({ eligible, on: await ewSimranOnlyOn(), ...(await ewForcedStamps()) });
 });
 
 app.put('/api/profile/extra-working-route', requireAuth, async (req, res) => {
   try {
-    if (Number(req.session.userId) !== EW_SIMRAN_ONLY_USER_ID)
+    if (req.session.impersonatedBy || Number(req.session.userId) !== EW_SIMRAN_ONLY_USER_ID)
       return res.status(403).json({ error: 'Not available for your account' });
     const body = req.body || {};
     const on = body.on === true;
