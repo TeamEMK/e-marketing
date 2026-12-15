@@ -27,6 +27,11 @@ function UserFormBody({ data, onClose }) {
     announce: true,
     password: '', role: known(APP_ROLES, u ? u.role || 'user' : 'user'),
     user_role: known(USER_ROLES, u ? u.user_role || u.role || 'user' : 'user'), exclude: u ? !!u.exclude_from_reminder : false,
+    // Team Leader (2026-12-15): is_team_leader marks this person as having a
+    // team at all; tl_id is THEIR OWN "reports to" pick, one TL per person —
+    // independent of each other, so a Team Leader can themselves report to
+    // another Team Leader.
+    isTeamLeader: u ? !!u.is_team_leader : false, tlId: u && u.tl_id ? String(u.tl_id) : '',
   }));
   // The department: an existing one picked from the list, or typed after
   // "+ Add New Department" (uPopulateDeptSelect / uDeptSelectChange). A
@@ -39,10 +44,20 @@ function UserFormBody({ data, onClose }) {
   });
   const [pages, setPages] = useState([]);
   const [access, setAccess] = useState(() => new Set(u && Array.isArray(u.extra_access) ? u.extra_access : []));
+  // Team Members (2026-12-15): picked from THIS Team Leader's own form rather
+  // than opening each employee one at a time — the user's own ask, off a
+  // screenshot of the single "Reports to" dropdown: "user dropdown aana
+  // chahiye na". data.currentTeamIds is whoever already has tl_id pointing
+  // here; data.teamCandidates is everyone else that could be added.
+  const [teamIds, setTeamIds] = useState(() => new Set(data.currentTeamIds || []));
+  const [teamQuery, setTeamQuery] = useState('');
   const [err, setErr] = useState('');
   const [suc, setSuc] = useState('');
   const deptText = useRef(null), fileRef = useRef(null);
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
+  const toggleTeamMember = (memberId, on) => setTeamIds(prev => {
+    const n = new Set(prev); if (on) n.add(memberId); else n.delete(memberId); return n;
+  });
 
   useEffect(() => {
     let live = true;
@@ -74,7 +89,13 @@ function UserFormBody({ data, onClose }) {
       name, email, notification_email: f.notification_email.trim(), role: f.role, user_role: f.user_role,
       phone: f.phone.trim(), department: dept.text.trim(), birthday: f.birthday, joining_date: f.joining_date,
       exclude_from_reminder: f.exclude, extra_access: pages.filter(p => access.has(p.key)).map(p => p.key),
+      is_team_leader: f.isTeamLeader, tl_id: f.tlId || null,
     };
+    // Only on an existing user (a brand-new one has no id yet for anyone
+    // else's tl_id to point at) and only while the Team Leader tick is on —
+    // unticking it already clears tl_id for nobody automatically, so sending
+    // an empty team here would otherwise silently orphan this TL's team.
+    if (id && f.isTeamLeader) body.team_member_ids = Array.from(teamIds);
     // Send-only on create: nothing stores it, the POST just puts it in the
     // welcome message.
     if (!id) { body.position = f.position.trim(); body.announce = f.announce; }
@@ -164,6 +185,37 @@ function UserFormBody({ data, onClose }) {
           ))}
         </div>
         <div ref={css('font-size:11px;color:#64748b;margin-top:6px')}>Admins always see everything; ticks here only matter for HOD / PC / User accounts.</div>
+      </div>
+      <div className="form-group" ref={css('background:#f8fafc;border:1.5px solid #e2e8f0;border-radius:8px;padding:12px;margin-top:6px')}>
+        <label ref={css('display:flex;align-items:center;gap:8px;cursor:pointer;text-transform:none;letter-spacing:0;margin:0 0 8px;font-weight:500;color:#1e293b')}>
+          <input type="checkbox" checked={f.isTeamLeader} onChange={e => set('isTeamLeader', e.target.checked)} ref={css('accent-color:var(--brand-2);width:16px;height:16px;cursor:pointer')} />
+          👥 Team Leader
+        </label>
+        <label ref={css('font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft)')}>Reports to (Team Leader)</label>
+        <SearchSelect value={f.tlId} onChange={v => set('tlId', v)}
+          options={[{ value: '', label: 'None' }, ...(data.teamLeaders || []).map(t => ({ value: String(t.id), label: t.name }))]} />
+        <div ref={css('font-size:11px;color:#64748b;margin-top:6px')}>Lets that Team Leader "View as" this person from the Dashboard switcher, scoped to just their own team.</div>
+        {id && f.isTeamLeader ? (
+          <div ref={css('margin-top:14px;padding-top:12px;border-top:1px solid #e2e8f0')}>
+            <label ref={css('font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink-soft);display:block;margin-bottom:6px')}>
+              Team Members <span ref={css(HINT)}>({teamIds.size} selected)</span>
+            </label>
+            <input type="text" placeholder="Search by name or department…" value={teamQuery} onChange={e => setTeamQuery(e.target.value)}
+              ref={css('margin-bottom:8px')} />
+            <div ref={css('max-height:220px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;padding:6px')}>
+              {(data.teamCandidates || [])
+                .filter(c => !teamQuery.trim() || `${c.name} ${c.department}`.toLowerCase().includes(teamQuery.trim().toLowerCase()))
+                .map(c => (
+                  <label key={c.id} ref={css('display:flex;align-items:center;gap:8px;padding:6px 8px;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:400;border-radius:6px')}>
+                    <input type="checkbox" checked={teamIds.has(c.id)} onChange={e => toggleTeamMember(c.id, e.target.checked)}
+                      ref={css('accent-color:var(--brand-2);width:14px;height:14px;cursor:pointer;flex-shrink:0')} />
+                    <span>{c.name}{c.department ? <span ref={css('color:#94a3b8')}>{` · ${c.department}`}</span> : null}</span>
+                  </label>
+                ))}
+              {(data.teamCandidates || []).length === 0 ? <div ref={css('font-size:12px;color:#94a3b8;padding:6px')}>No other users to pick from.</div> : null}
+            </div>
+          </div>
+        ) : null}
       </div>
       <div className="form-group" ref={css('background:#eff6ff;border:1.5px solid #bfdbfe;border-radius:8px;padding:9px 12px;margin-top:6px')}>
         <div ref={css('font-size:12px;color:#1e40af;line-height:1.5')}>

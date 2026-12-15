@@ -376,15 +376,21 @@ async function init() {
     deptExtraLoad();
     const initials = ME.name.split(' ').map(w=>w[0]).join('').substring(0,2).toUpperCase();
     document.getElementById('sidebarName').textContent = ME.name;
-    const roleLabel = ME.role==='admin' ? '👑 Admin' : ME.role==='hod' ? '🏢 HOD' : ME.role==='pc' ? '🖥️ PC' : ME.role==='client' ? '🏢 Client' : '👤 Employee';
+    let roleLabel = ME.role==='admin' ? '👑 Admin' : ME.role==='hod' ? '🏢 HOD' : ME.role==='pc' ? '🖥️ PC' : ME.role==='client' ? '🏢 Client' : '👤 Employee';
+    // Team Leader is a tag on top of the role above, not a role of its own
+    // (2026-12-15) — shown alongside it here, same sidebar spot, rather than
+    // replacing it: the user's own words, "unke naam ke neeche TEAM LEADER
+    // add kar sakte hai" (add it, not swap HOD out).
+    if (ME.isTeamLeader) roleLabel += ' · 👥 Team Leader';
     document.getElementById('sidebarRole').textContent = roleLabel;
     // The Profile page fills itself from ME when it opens (Profile.jsx).
 
     setAvatarDisplay(ME.profile_image, initials);
 
-    // Dashboard user-switcher (top-right) — admins, or while impersonating, can
-    // jump straight into any user's dashboard from here.
-    if (ME.role === 'admin' || ME.impersonatedBy) buildDashUserSwitcher();
+    // Dashboard user-switcher (top-right) — admins, Team Leaders (their own
+    // team only, 2026-12-15), or while impersonating, can jump straight into
+    // a user's dashboard from here.
+    if (ME.role === 'admin' || ME.impersonatedBy || ME.isTeamLeader) buildDashUserSwitcher();
 
     restoreNavGroupState();
 

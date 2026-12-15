@@ -1329,16 +1329,27 @@ async function requireAuth(req, res, next) {
   // While an admin is viewing as an employee the token already carries the
   // TARGET's userId, so this resolves the employee's own current role — which
   // is what "view as" is supposed to show.
-  const role = await liveRole(decoded.userId, decoded.role);
+  let role = await liveRole(decoded.userId, decoded.role);
   if (role === null) {
     res.clearCookie('token');
     return res.status(401).json({ error: 'Invalid token' });
   }
+  // A Team Leader's "View as" is scoped to their own team (checked at
+  // impersonate-time, below), but a team member can themselves be an admin —
+  // and unlike a real admin's "View as", which renders exactly what that
+  // person sees including admin powers, a TL must never come away from the
+  // switcher holding admin powers just because one of their reports has them.
+  // decoded.impersonatorIsAdmin is set once, at impersonate-time, to whether
+  // the REAL actor behind the wheel was an admin or a TL; every route in this
+  // file reads req.session.role, so capping it here — the one place every
+  // request resolves it — is enough everywhere, with no per-route changes.
+  if (decoded.impersonatedBy && decoded.impersonatorIsAdmin === false && role === 'admin') role = 'user';
   req.session = {
     userId: decoded.userId, role, name: decoded.name,
-    // Set only while an admin is viewing the app AS another user.
+    // Set only while an admin or Team Leader is viewing the app AS another user.
     impersonatedBy: decoded.impersonatedBy || null,
-    impersonatorName: decoded.impersonatorName || null
+    impersonatorName: decoded.impersonatorName || null,
+    impersonatorIsAdmin: decoded.impersonatedBy ? !!decoded.impersonatorIsAdmin : null
   };
   // A client login is an outsider. It may use only what the client portal
   // (client.html) calls; every staff API — the staff directory, the client
@@ -2280,6 +2291,12 @@ app.get('/api/me', requireAuth, async (req, res) => {
               phone,profile_image,department,week_off,extra_access
        FROM users WHERE id=?`, [req.session.userId]);
     if (!rows[0]) return res.status(404).json({ error: 'User not found' });
+    // req.session.role is already the EFFECTIVE role (requireAuth's middleware
+    // caps it to 'user' when a Team Leader, not a real admin, is viewing as
+    // an admin team member) — the raw column above would show "admin" and
+    // the UI would render admin nav/badges that every actual route then
+    //403s, which is not "looks like a normal user", it's just broken-looking.
+    rows[0].role = req.session.role;
     // extra_off + user_permissions fetched separately — safe if columns not yet added
     try {
       const [ex] = await db.query('SELECT extra_off FROM users WHERE id=?', [req.session.userId]);
@@ -2389,10 +2406,23 @@ app.get('/api/me', requireAuth, async (req, res) => {
       const [[pd]] = await db.query('SELECT cm_priority_dept FROM users WHERE id=?', [req.session.userId]);
       rows[0].cm_priority_dept = pd?.cm_priority_dept || null;
     } catch (e) { rows[0].cm_priority_dept = null; }
+    // Team Leader (2026-12-15): whether THIS account has a team at all — the
+    // Dashboard switcher checks it the same way it checks role==='admin'.
+    try {
+      if (await ensureTeamLeaderColumns()) {
+        const [[tl]] = await db.query('SELECT is_team_leader FROM users WHERE id=?', [req.session.userId]);
+        rows[0].isTeamLeader = !!tl?.is_team_leader;
+      } else rows[0].isTeamLeader = false;
+    } catch (e) { rows[0].isTeamLeader = false; }
     // When an admin is "viewing as" this user, expose who's really behind the wheel
     // so the UI can show an exit-impersonation banner.
     rows[0].impersonatedBy = req.session.impersonatedBy || null;
     rows[0].impersonatorName = req.session.impersonatorName || null;
+    // Whether the REAL person behind the wheel (impersonatedBy above) is an
+    // actual admin or a Team Leader — decides whether the switcher, while
+    // already viewing as someone, offers every employee or just this TL's own
+    // team. null when not impersonating at all.
+    rows[0].impersonatorIsAdmin = req.session.impersonatedBy ? !!req.session.impersonatorIsAdmin : null;
     res.json(rows[0]);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -2412,25 +2442,37 @@ function setAuthCookie(res, token) {
 
 app.post('/api/admin/impersonate', requireAuth, async (req, res) => {
   try {
-    // Allowed for a real admin, or for an admin who is already impersonating
-    // (so they can hop straight from one user's dashboard to another).
-    const realRole = req.session.impersonatedBy ? 'admin' : req.session.role;
-    if (realRole !== 'admin') {
+    // The true person behind the wheel — stays constant across hops so "exit"
+    // always returns to them, never a previously-viewed user. Looked up fresh
+    // from the DB (not trusted off req.session.role, which this same route's
+    // middleware may have already capped to 'user' for a Team Leader viewing
+    // an admin — that capping must never leak into what the REAL actor is
+    // allowed to do next).
+    const realId = req.session.impersonatedBy || req.session.userId;
+    const hasTlCols = await ensureTeamLeaderColumns();
+    const [[realUser]] = await db.query(
+      `SELECT id, name, role${hasTlCols ? ', is_team_leader' : ''} FROM users WHERE id=?`, [realId]);
+    if (!realUser) return res.status(403).json({ error: 'Admin only' });
+    const isRealAdmin = realUser.role === 'admin';
+    const isRealTeamLeader = hasTlCols && !!realUser.is_team_leader;
+    if (!isRealAdmin && !isRealTeamLeader) {
       return res.status(403).json({ error: 'Admin only' });
     }
-    // The true admin behind the wheel — stays constant across hops so "exit"
-    // always returns to the real admin, never a previously-viewed user.
-    const adminId   = req.session.impersonatedBy   || req.session.userId;
-    const adminName = req.session.impersonatorName || req.session.name;
     const targetId = parseInt(req.body.userId, 10);
     if (!targetId) return res.status(400).json({ error: 'userId required' });
-    const [rows] = await db.query('SELECT id, name, role FROM users WHERE id=?', [targetId]);
+    const [rows] = await db.query(
+      `SELECT id, name, role${hasTlCols ? ', tl_id' : ''} FROM users WHERE id=?`, [targetId]);
     const target = rows[0];
     if (!target) return res.status(404).json({ error: 'User not found' });
     if (target.role === 'client') return res.status(400).json({ error: 'Cannot view as a client login' });
+    // A Team Leader (not a real admin) may only view as their own team —
+    // whoever has tl_id pointing at them, nobody else.
+    if (!isRealAdmin && Number(target.tl_id) !== Number(realId)) {
+      return res.status(403).json({ error: 'You can only view as your own team members' });
+    }
     const token = jwt.sign(
       { userId: target.id, role: target.role, name: target.name,
-        impersonatedBy: adminId, impersonatorName: adminName },
+        impersonatedBy: realId, impersonatorName: realUser.name, impersonatorIsAdmin: isRealAdmin },
       JWT_SECRET,
       { expiresIn: '1d' }
     );
@@ -2455,6 +2497,27 @@ app.post('/api/admin/stop-impersonate', requireAuth, async (req, res) => {
     );
     setAuthCookie(res, token);
     res.json({ ok: true });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// The Dashboard switcher's own list for a Team Leader (not a real admin) —
+// just their team, never the whole directory /api/users already hands out.
+// The real security boundary is /api/admin/impersonate's own tl_id check
+// below; this only feeds the dropdown so a TL isn't offered someone they
+// can't actually switch to. Uses the SAME "real actor" id the impersonate
+// route does (impersonatedBy while already viewing as a team member, so
+// hopping between teammates still lists the whole team, not just the one
+// being viewed), so it works identically whether this is the first switch or
+// a hop from one teammate to another.
+app.get('/api/users/my-team', requireAuth, async (req, res) => {
+  try {
+    const realId = req.session.impersonatedBy || req.session.userId;
+    if (!(await ensureTeamLeaderColumns())) return res.json([]);
+    const [[realUser]] = await db.query('SELECT is_team_leader FROM users WHERE id=?', [realId]);
+    if (!realUser?.is_team_leader) return res.json([]);
+    const [rows] = await db.query(
+      `SELECT id, name, department FROM users WHERE tl_id=? AND role<>'client' ORDER BY name`, [realId]);
+    res.json(rows);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -3898,6 +3961,22 @@ app.get('/api/users', requireAuth, async (req, res) => {
         for (const r of rows) r.cm_priority_dept = pdMap[r.id] || null;
       }
     } catch(e) { for (const r of rows) r.cm_priority_dept = null; }
+    // Team Leader fields — own block, same reason as the ones above: this list
+    // feeds UserForm's "Team Leader?" toggle and "Reports to" dropdown, and
+    // must not fail just because a server restart hasn't run the lazy ALTER yet.
+    try {
+      if (await ensureTeamLeaderColumns()) {
+        const ids = rows.map(r=>r.id);
+        if (ids.length) {
+          const [tls] = await db.query(`SELECT id,is_team_leader,tl_id FROM users WHERE id IN (${ids.map(()=>'?').join(',')})`, ids);
+          const tlMap = Object.fromEntries(tls.map(u=>[u.id, u]));
+          for (const r of rows) {
+            r.is_team_leader = !!tlMap[r.id]?.is_team_leader;
+            r.tl_id = tlMap[r.id]?.tl_id || null;
+          }
+        }
+      } else for (const r of rows) { r.is_team_leader = false; r.tl_id = null; }
+    } catch(e) { for (const r of rows) { r.is_team_leader = false; r.tl_id = null; } }
     res.json(rows);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -3916,7 +3995,7 @@ app.post('/api/users', requireAuth, requireAdmin, async (req, res) => {
     const accessJson = JSON.stringify(sanitizeExtraAccess(extra_access));
     const weak = passwordProblem(password);
     if (weak) return res.status(400).json({ error: weak });
-    await db.query('INSERT INTO users (name,email,notification_email,password,role,user_role,phone,department,week_off,extra_off,exclude_from_reminder,extra_access,birthday,joining_date) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    const [insResult] = await db.query('INSERT INTO users (name,email,notification_email,password,role,user_role,phone,department,week_off,extra_off,exclude_from_reminder,extra_access,birthday,joining_date) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       [name, email, notification_email||'', bcrypt.hashSync(password,10), appRole, userRole, phone||null, department||'', week_off||'', extra_off||'', exclude_from_reminder?1:0, accessJson, birthday||null, joining_date||null]);
     // Credentials now go by EMAIL to the new user (was WhatsApp).
     const credMsg = `Hi ${name},\nWelcome to e-marketing. We are granting you access to the our task manager.🌸\n\nhttps://taskmanager.e-marketing.io/app\nid : ${email}\npass : ${password}`;
@@ -3938,6 +4017,15 @@ app.post('/api/users', requireAuth, requireAdmin, async (req, res) => {
     if (announce !== false) {
       sendWhatsAppRaw('919602694444-1618492040@g.us', welcomeMsg).catch(e => console.error('WA team welcome err:', e.message));
     }
+    // Team Leader fields — a separate update, same reason extra_off/user_permissions
+    // are fetched separately elsewhere: safe to run before a server restart has
+    // applied the lazy ALTER.
+    try {
+      if (await ensureTeamLeaderColumns()) {
+        await db.query('UPDATE users SET is_team_leader=?, tl_id=? WHERE id=?',
+          [req.body.is_team_leader ? 1 : 0, parseInt(req.body.tl_id, 10) || null, insResult.insertId]);
+      }
+    } catch (e) { console.error('new user team-leader fields err:', e.message); }
     // Append new user to Google Sheet
     const SHEET_ID = '1k8GTp731LMNE6E1_FwNO8yvGJu7ogo-4PX6c7JP4emM';
     const fmtDate = d => { if (!d) return ''; const [y,m,dd] = d.split('-'); return `${dd}/${m}/${y}`; };
@@ -3966,6 +4054,36 @@ app.put('/api/users/:id', requireAuth, requireAdmin, async (req, res) => {
     else await db.query('UPDATE users SET name=?,email=?,notification_email=?,role=?,user_role=?,phone=?,department=?,week_off=?,extra_off=?,exclude_from_reminder=?,extra_access=?,birthday=?,joining_date=? WHERE id=?',
       [name,email,notification_email||'',appRole,userRole,phone||null,department||'',week_off||'',extra_off||'',exclVal,accessJson,birthday||null,joining_date||null,req.params.id]);
     invalidateRoleCache(req.params.id);
+    // Team Leader fields — a separate update, same reason extra_off/user_permissions
+    // are fetched separately elsewhere: safe to run before a server restart has
+    // applied the lazy ALTER. Nobody can be their own TL.
+    try {
+      if (await ensureTeamLeaderColumns()) {
+        let tlId = parseInt(req.body.tl_id, 10) || null;
+        if (tlId === Number(req.params.id)) tlId = null;
+        await db.query('UPDATE users SET is_team_leader=?, tl_id=? WHERE id=?',
+          [req.body.is_team_leader ? 1 : 0, tlId, req.params.id]);
+        // Team Members — picked from THIS Team Leader's own form (2026-12-15,
+        // "user dropdown aana chahiye na") instead of opening each employee
+        // one at a time. Only touched when the tick is on AND the client
+        // actually sent a list — unticking it, or an older client that never
+        // asked, must not silently empty out an existing team. Reassigns the
+        // WHOLE set every save: whoever is not in the sent list and currently
+        // points here is cleared, so moving someone to another TL (or off a
+        // team entirely) is just not having them in the next save's list.
+        if (req.body.is_team_leader && Array.isArray(req.body.team_member_ids)) {
+          const memberIds = [...new Set(req.body.team_member_ids.map(x => parseInt(x, 10)).filter(x => x > 0 && x !== Number(req.params.id)))];
+          if (memberIds.length) {
+            await db.query(`UPDATE users SET tl_id=NULL WHERE tl_id=? AND id NOT IN (${memberIds.map(() => '?').join(',')})`,
+              [req.params.id, ...memberIds]);
+            await db.query(`UPDATE users SET tl_id=? WHERE id IN (${memberIds.map(() => '?').join(',')})`,
+              [req.params.id, ...memberIds]);
+          } else {
+            await db.query('UPDATE users SET tl_id=NULL WHERE tl_id=?', [req.params.id]);
+          }
+        }
+      }
+    } catch (e) { console.error('edit user team-leader fields err:', e.message); }
     // Pending leave requests follow a department or role change to the new
     // approver. Awaited so it is done before the function is frozen; a failure
     // here must not undo the save.
@@ -10274,6 +10392,27 @@ function ensureDailyDesignColumns() {
     }
   })();
   return _dailyDesignCols;
+}
+
+// Team Leader (2026-12-15): is_team_leader marks someone as eligible to have
+// a team at all; tl_id is each OTHER user's own "reports to" pick, one TL per
+// person. Same lazy-ALTER pattern as the columns above.
+let _teamLeaderCols = null;
+function ensureTeamLeaderColumns() {
+  if (!_teamLeaderCols) _teamLeaderCols = (async () => {
+    try {
+      const [cols] = await db.query(`SHOW COLUMNS FROM users LIKE 'is_team_leader'`);
+      if (!cols.length) await db.query(
+        `ALTER TABLE users ADD COLUMN is_team_leader TINYINT(1) NOT NULL DEFAULT 0, ADD COLUMN tl_id INT NULL`);
+      return true;
+    } catch (e) {
+      if (e.code === 'ER_DUP_FIELDNAME') return true;
+      console.error('users.is_team_leader/tl_id:', e.message);
+      _teamLeaderCols = null; // try again on the next request
+      return false;
+    }
+  })();
+  return _teamLeaderCols;
 }
 
 // Renames rows in place: row[nameKey] becomes the brand of the client in

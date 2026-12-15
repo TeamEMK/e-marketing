@@ -636,14 +636,22 @@ function _dashSwReact(patch) {
 // React's pick: it shows the chosen name while the switch goes through, as the old box did.
 function dashSwPick(v) { _dashSwReact({ value: String(v) }); onDashUserSwitch(v); }
 async function buildDashUserSwitcher(){
-  if (!(ME.role === 'admin' || ME.impersonatedBy)) return;
+  if (!(ME.role === 'admin' || ME.impersonatedBy || ME.isTeamLeader)) return;
   const sel = document.getElementById('dashUserSwitcher');
   const bar = document.getElementById('topbarActions');
   const swReact = !!(bar && bar.dataset.react);
   if ((!sel && !swReact) || !bar) return;
   if (!_dashSwitchUsers) {
-    try { const u = await dashUsers(); _dashSwitchUsers = (Array.isArray(u) ? u : []).filter(x => x.role !== 'client'); }
-    catch { _dashSwitchUsers = []; }
+    // A real admin (or, while already impersonating, one who started this as
+    // a real admin) gets the whole directory, same as always; a Team Leader —
+    // whether switching for the first time or hopping from one teammate to
+    // another — only ever gets their own team (server-enforced independently
+    // in /api/admin/impersonate; this just keeps the dropdown honest).
+    const fullList = ME.role === 'admin' || (ME.impersonatedBy && ME.impersonatorIsAdmin);
+    try {
+      const u = fullList ? await dashUsers() : await api('/api/users/my-team');
+      _dashSwitchUsers = (Array.isArray(u) ? u : []).filter(x => x.role !== 'client');
+    } catch { _dashSwitchUsers = []; }
   }
   if (swReact) {
     const opts = (ME.impersonatedBy ? [{ value: '__self__', label: '⤺ Back to my dashboard' }] : [])

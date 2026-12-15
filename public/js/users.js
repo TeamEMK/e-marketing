@@ -161,14 +161,40 @@ function _userFormReact(data) {
   return true;
 }
 
+// Team Leader dropdown options for UserForm's "Reports to" field — anyone
+// currently flagged is_team_leader, from the same directory already fetched
+// for the list (never a second API call just for this).
+function uTeamLeaderOptions(excludeId) {
+  return (allUsersData || [])
+    .filter(x => x.is_team_leader && Number(x.id) !== Number(excludeId))
+    .map(x => ({ id: x.id, name: x.name }));
+}
+
+// Candidate pool + current picks for the "Team Members" multi-select shown
+// when editing a Team Leader themselves — the user's own ask, 2026-12-15:
+// assigning a team from the TL's own form, not by opening each member one at
+// a time. Every non-client user except the TL themselves is a candidate;
+// anyone whose tl_id already points here starts checked.
+function uTeamMemberCandidates(excludeId) {
+  return (allUsersData || [])
+    .filter(x => x.role !== 'client' && Number(x.id) !== Number(excludeId))
+    .map(x => ({ id: x.id, name: x.name, department: x.department || '' }));
+}
+function uCurrentTeamMemberIds(tlId) {
+  return (allUsersData || []).filter(x => Number(x.tl_id) === Number(tlId)).map(x => x.id);
+}
+
 function openAddUser() {
-  if (_userFormReact({ user: null, depts: uDeptList() })) return;
+  if (_userFormReact({ user: null, depts: uDeptList(), teamLeaders: uTeamLeaderOptions(), teamCandidates: [], currentTeamIds: [] })) return;
 }
 
 function openEditUser(id) {
   const u = _usersMap[id];
   if (!u) { appAlert('User data not found. Please refresh the page.'); return; }
-  if (_userFormReact({ user: u, depts: uDeptList() })) return;
+  if (_userFormReact({
+    user: u, depts: uDeptList(), teamLeaders: uTeamLeaderOptions(id),
+    teamCandidates: uTeamMemberCandidates(id), currentTeamIds: uCurrentTeamMemberIds(id),
+  })) return;
 }
 
 function downloadUserSample() {
