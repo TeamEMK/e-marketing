@@ -2358,14 +2358,14 @@ app.get('/api/me', requireAuth, async (req, res) => {
       // opens one of their dashboards with the Dashboard switcher (view as).
       rows[0].canSeeEmkCredentials = BA_CREDENTIALS_VIEWER_IDS.includes(Number(req.session.userId));
       // The Salary Calculator page itself — My Salary needs no grant at all
-      // (2026-12-15), so this is really just "not impersonating", same reason
-      // the route behind it (canSeeSalaryFor) allows your own row regardless.
-      // Deliberately NOT extended to an admin who is "viewing as" one of
-      // these people, unlike the canSeeEmkCredentials line above: that would
-      // hand everyone's pay to anyone who can use the Dashboard switcher.
-      rows[0].canSeeSalary = !req.session.impersonatedBy;
+      // (2026-12-15), so this is just "reachable, always" — including while
+      // "viewing as" someone (2026-12-15, reversed again: "switcher se koi
+      // bhi admin dekh paaye"), same reason the route behind it
+      // (canSeeSalaryFor) allows your own row regardless.
+      rows[0].canSeeSalary = true;
       // Team Salary / Payroll Register / Attendance Register — the bundle
-      // that DOES still need Naman's hardcoded id or an Access Control grant.
+      // that DOES still need Naman's hardcoded id or an Access Control grant
+      // — the viewed person's, while impersonating, same parity as above.
       // The route behind each page makes the same check (canSeeSalary), so
       // this only hides a page/tab that would refuse to load anyway.
       rows[0].canSeeTeamSalary = await canSeeSalary(req.session);
@@ -8890,18 +8890,23 @@ async function hasSalaryGrant(userId) {
   } catch { return false; }
 }
 // The single gate every salary/payroll/attendance-register route and the
-// nav-visibility flag in /api/me both go through. Impersonation refuses it
-// outright no matter what, checked first: the Dashboard switcher makes
-// req.session.userId the employee being viewed, and without this an admin
-// could reach anyone's pay through it, role or grant notwithstanding.
-// (2026-12-12) Every admin got this too for one day — the user's own call,
-// reversed again (2026-12-14): "mujhe aisa chahiye ki sab admins ke paas na
-// ho, main Access Control se bana paun". Admin role no longer qualifies on
-// its own; Naman's hardcoded id and an explicit Access Control grant are the
-// only two ways in now, for an admin exactly as much as for anyone else —
-// an admin who wants this has to be granted it like everyone else.
+// nav-visibility flag in /api/me both go through. (2026-12-12) Every admin
+// got this too for one day — the user's own call, reversed again
+// (2026-12-14): "mujhe aisa chahiye ki sab admins ke paas na ho, main Access
+// Control se bana paun". Admin role no longer qualifies on its own; Naman's
+// hardcoded id and an explicit Access Control grant are the only two ways in
+// now, for an admin exactly as much as for anyone else — an admin who wants
+// this has to be granted it like everyone else.
+// Impersonation is NOT refused (2026-12-15, reversed again — "switcher se
+// koi bhi admin dekh paaye"): req.session.userId is already the employee
+// being viewed (set by /api/admin/impersonate), impersonatedBy only ever
+// holds the real admin's id, and /api/admin/impersonate itself is admin-only
+// — so this check, once meant to stop a switcher-as-backdoor, was blocking
+// the very thing "View as Employee" is for in the first place: its own
+// comment says the goal is that "the whole app renders exactly what the
+// employee sees." Viewing as someone without the grant still sees nothing,
+// same as if they were logged in directly.
 async function canSeeSalary(session) {
-  if (session.impersonatedBy) return false;
   if (SALARY_VIEWER_IDS.includes(Number(session.userId))) return true;
   return hasSalaryGrant(session.userId);
 }
@@ -8913,11 +8918,10 @@ async function canSeeSalary(session) {
 // your OWN row needs no grant at all. The user's own words, 2026-12-15: "user
 // aur sabhi admin sirf my salary dekh sakta hai, attendance ya payroll nahi
 // — agar main kisi ko access dena chahu Team Salary/Attendance/Payroll ka,
-// toh de sakun." Still refused outright during impersonation, same as
-// canSeeSalary — "your own row" must mean the real session's id, not
-// whoever the Dashboard switcher is currently viewing as.
+// toh de sakun." While impersonating, session.userId IS the employee being
+// viewed, so "your own row" naturally becomes "the row of whoever is being
+// viewed as" — exactly the parity canSeeSalary() above now also keeps.
 async function canSeeSalaryFor(session, employeeId) {
-  if (session.impersonatedBy) return false;
   if (Number(employeeId) === Number(session.userId)) return true;
   return canSeeSalary(session);
 }

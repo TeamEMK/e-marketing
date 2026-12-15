@@ -276,10 +276,10 @@ function weekOffsFor(year, month) {
 module.exports = function registerSalaryRoutes(app, deps) {
   const { db, requireAuth, canSeeSalary, canSeeSalaryFor } = deps;
 
-  // canSeeSalary (server.js) covers Naman's hardcoded id, refuses outright
-  // during impersonation (the Dashboard switcher makes req.session.userId the
-  // employee's, and without that check every admin could reach everyone's pay
-  // through it), and also honours an Access Control grant for anyone else.
+  // canSeeSalary (server.js) covers Naman's hardcoded id and an Access
+  // Control grant; while impersonating (the Dashboard switcher makes
+  // req.session.userId the viewed employee's), it checks THAT person's
+  // grant, same parity "View as Employee" already gives everywhere else.
   // Used by the employees list and Payroll/Attendance Register — pages that
   // show EVERYONE, so there is no "it's just my own row" exception to make.
   const guard = async (req, res) => {

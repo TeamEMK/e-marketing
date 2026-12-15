@@ -1360,7 +1360,7 @@ function navigate(page, el) {
   if (page === 'composemail' && ME.role !== 'admin') return;
   // EMK Credentials — only for whom the server set canSeeEmkCredentials
   if (page === 'emkcreds' && !ME.canSeeEmkCredentials) return;
-  // Salary Calculator — reachable by anyone not impersonating (My Salary
+  // Salary Calculator — reachable by anyone, impersonating or not (My Salary
   // needs no grant since 2026-12-15); Team Salary itself stays gated inside
   // the page by ME.canSeeTeamSalary (salary.js's loadSalaryPage).
   if (page === 'salary' && !ME.canSeeSalary) return;

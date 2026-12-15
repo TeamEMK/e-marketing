@@ -451,12 +451,14 @@ async function init() {
     const prNav = document.getElementById('nav-paymentreq');
     if (prNav) prNav.style.display = canSee('paymentreq') ? 'flex' : 'none';
     // Salary Calculator nav — My Salary needs no grant at all (2026-12-15),
-    // so ME.canSeeSalary is really just "not impersonating" now; it still
-    // hides the page while viewing someone else's dashboard, same as before.
+    // so ME.canSeeSalary is always true; stays true while "viewing as" someone
+    // too (2026-12-15, reversed again — "switcher se koi bhi admin dekh
+    // paaye"), same parity View as Employee gives everywhere else.
     const salNav = document.getElementById('nav-salary');
     if (salNav) salNav.style.display = (ME && ME.canSeeSalary) ? 'flex' : 'none';
     // Payroll Register — the accountant's month-wide sheet, everyone's data,
-    // still behind the Access Control grant (ME.canSeeTeamSalary).
+    // still behind the Access Control grant (ME.canSeeTeamSalary — the
+    // VIEWED person's, while impersonating).
     const prNav2 = document.getElementById('nav-payroll');
     if (prNav2) prNav2.style.display = (ME && ME.canSeeTeamSalary) ? 'flex' : 'none';
     // Attendance Register — everyone's day-by-day month view, same grant.
