@@ -274,7 +274,7 @@ function weekOffsFor(year, month) {
 }
 
 module.exports = function registerSalaryRoutes(app, deps) {
-  const { db, requireAuth, canSeeSalary, canSeeSalaryFor } = deps;
+  const { db, requireAuth, canSeeSalary, canSeeSalaryFor, ensureBasicSalaryColumn } = deps;
 
   // canSeeSalary (server.js) covers Naman's hardcoded id and an Access
   // Control grant; while impersonating (the Dashboard switcher makes
@@ -561,6 +561,61 @@ module.exports = function registerSalaryRoutes(app, deps) {
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
+  });
+
+  // Basic Salary (2026-12-16) — used to be each browser's own localStorage,
+  // never sent here at all; now one row per person on `users`, so whoever
+  // typed it and whoever is looking (an admin via "View as", a Team Leader,
+  // the person themselves on My Salary) see the identical figure. Shaped as
+  // { [userId]: amount }, same shape `payrollBasicSalaries` always was, so
+  // payroll.js's own cache/read-through keeps working unchanged.
+  //
+  // Full directory for anyone with the Team Salary grant (Payroll Register
+  // needs everyone's row); otherwise just the caller's own — enough for My
+  // Salary, and canSeeSalaryFor() already treats "my own row" as always
+  // allowed regardless of the grant.
+  app.get('/api/salary/basic-salaries', requireAuth, async (req, res) => {
+    try {
+      if (!(await ensureBasicSalaryColumn())) return res.json({});
+      const hasTeamGrant = await canSeeSalary(req.session);
+      const [rows] = hasTeamGrant
+        ? await db.query(`SELECT id, basic_salary FROM users WHERE role<>'client' AND basic_salary IS NOT NULL`)
+        : await db.query(`SELECT id, basic_salary FROM users WHERE id=? AND basic_salary IS NOT NULL`, [req.session.userId]);
+      const map = {};
+      for (const r of rows) map[r.id] = Number(r.basic_salary);
+      res.set('Cache-Control', 'no-store');
+      res.json(map);
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
+  // Bulk-fill's own save — only ever the Team Salary grant (Payroll Register
+  // is a team-only page to begin with), and only the rows actually touched:
+  // a stale local cache re-sending everyone's figures on every save would
+  // silently race another open tab's more recent edit.
+  app.put('/api/salary/basic-salaries', requireAuth, async (req, res) => {
+    try {
+      if (!(await canSeeSalary(req.session))) return res.status(403).json({ error: 'Not available for your account' });
+      if (!(await ensureBasicSalaryColumn())) return res.status(500).json({ error: 'Could not save. Please try again.' });
+      const entries = Object.entries(req.body || {})
+        .map(([id, amt]) => [parseInt(id, 10), Number(amt)])
+        .filter(([id, amt]) => id > 0 && Number.isFinite(amt) && amt >= 0);
+      for (const [id, amt] of entries) {
+        await db.query('UPDATE users SET basic_salary=? WHERE id=?', [amt, id]);
+      }
+      res.json({ success: true, applied: entries.length });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
+  // "Forget every saved basic salary" — used to mean "in this browser"; now
+  // genuinely clears everyone's, so it stays behind the same Team Salary
+  // grant as the write above.
+  app.delete('/api/salary/basic-salaries', requireAuth, async (req, res) => {
+    try {
+      if (!(await canSeeSalary(req.session))) return res.status(403).json({ error: 'Not available for your account' });
+      if (!(await ensureBasicSalaryColumn())) return res.status(500).json({ error: 'Could not clear. Please try again.' });
+      await db.query(`UPDATE users SET basic_salary=NULL WHERE role<>'client'`);
+      res.json({ success: true });
+    } catch (err) { res.status(500).json({ error: err.message }); }
   });
 };
 

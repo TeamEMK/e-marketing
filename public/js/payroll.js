@@ -7,9 +7,17 @@
 // screens can never disagree about a person's month. WO is worked out from the
 // calendar. P and Basic Salary the server cannot know, so they are typed here.
 //
-// Basic salaries are remembered in THIS BROWSER only (localStorage), never
-// sent to the server and never stored in the database -- the same reason the
-// Salary Calculator does not keep a salary. Clearing the browser clears them.
+// Basic salaries used to be remembered in THIS BROWSER only (localStorage),
+// never sent to the server -- which meant whatever one person typed on their
+// own device was invisible everywhere else, including an admin using "View
+// as" to check it (2026-12-16, the user's own report: "Rotan ji ne salary
+// add ki, refresh karliya, unki id me jake dekh liya, fir bhi show nahi ho
+// rahi hai" -- View as runs in the viewer's OWN browser, so a different
+// browser's localStorage was never going to be there regardless of refresh
+// or impersonation). Now one row per person on `users.basic_salary`
+// (/api/salary/basic-salaries), via a small synchronous-read cache so every
+// existing call site here and in salary.js that reads prLoadSalaries() as a
+// plain function keeps working unchanged.
 // ══════════════════════════════════════════════════════
 
 let PR_DATA = null;                  // the last /register response
@@ -27,12 +35,30 @@ const prMonthName = ym => {
 
 // Salaries are keyed by person, not by month: a salary carries over until it
 // is changed, which is how a payroll run actually works.
-const PR_SALARY_KEY = 'payrollBasicSalaries';
-function prLoadSalaries() {
-  try { return JSON.parse(localStorage.getItem(PR_SALARY_KEY) || '{}') || {}; } catch { return {}; }
+//
+// prLoadSalaries() stays a PLAIN, SYNCHRONOUS function on purpose -- both
+// this file and salary.js call it as one, in several places, without
+// awaiting -- so it reads a cache instead of fetching: prFetchSalaries()
+// below fills that cache and must be awaited once, by whichever page opens
+// first, before relying on it.
+let PR_SALARY_CACHE = {};
+let PR_SALARY_READY = null;
+async function prFetchSalaries() {
+  if (!PR_SALARY_READY) PR_SALARY_READY = api('/api/salary/basic-salaries')
+    .then(r => { PR_SALARY_CACHE = (r && !r.error) ? r : {}; return PR_SALARY_CACHE; })
+    .catch(() => { PR_SALARY_CACHE = {}; return PR_SALARY_CACHE; });
+  return PR_SALARY_READY;
 }
-function prSaveSalaries() {
-  try { localStorage.setItem(PR_SALARY_KEY, JSON.stringify(PR_TYPED.basic)); } catch {}
+function prLoadSalaries() { return PR_SALARY_CACHE; }
+// Only the rows actually touched, not the whole cache -- sending everyone's
+// figures back on every save would silently overwrite a more recent edit
+// made in another tab or by someone else since this page's own cache was
+// last filled.
+async function prSaveSalaries(changed) {
+  if (!changed || !Object.keys(changed).length) return;
+  Object.assign(PR_SALARY_CACHE, changed);
+  try { await api('/api/salary/basic-salaries', 'PUT', changed); }
+  catch (e) { showToast('Could not save Basic Salary — try again', 'error'); }
 }
 
 // Extra pay is kept per MONTH, not per person: a bonus paid in November must
@@ -119,14 +145,18 @@ async function prLoad() {
   if (!m) return showToast('Choose a month', 'error');
 
   out.innerHTML = '<div class="pr-note">Reading the records…</div>';
-  const r = await api(`/api/salary/register?year=${Number(m[1])}&month=${Number(m[2])}`);
+  const [r] = await Promise.all([
+    api(`/api/salary/register?year=${Number(m[1])}&month=${Number(m[2])}`),
+    prFetchSalaries(),
+  ]);
   if (r.error) { out.innerHTML = `<div class="pr-warn">${prEsc(r.error)}</div>`; return; }
 
   PR_DATA = r;
   // Week off starts at the calendar's answer, P at blank, salary at whatever
-  // was typed for that person last time.
+  // was typed for that person last time. A copy, not the cache itself — this
+  // gets mutated locally (Bulk-fill) before prSaveSalaries() ever runs.
   const kept = prLoadExtra(r.month);
-  PR_TYPED = { p: {}, wo: {}, basic: prLoadSalaries(), payable: {},
+  PR_TYPED = { p: {}, wo: {}, basic: { ...prLoadSalaries() }, payable: {},
                extra: kept.extra, reason: kept.reason, advance: kept.advance,
                advanceGiven: kept.advanceGiven, advanceEmiPlan: kept.advanceEmiPlan,
                advanceReason: kept.advanceReason };
@@ -737,15 +767,18 @@ function prBulkSalaryPaste(e) {
 
 function prBulkSalaryApply() {
   const inputs = Array.from(document.querySelectorAll('#prBulkOverlay .pr-bulk-in'));
-  let applied = 0;
+  const changed = {};
   for (const input of inputs) {
     const raw = input.value.trim();
     // A box left blank is a person meant to stay untouched (a mid-month
     // joiner, someone not ready yet) -- not zeroed out just for being blank.
     if (!raw) continue;
-    PR_TYPED.basic[Number(input.dataset.id)] = prNum(raw);
-    applied++;
+    const id = Number(input.dataset.id);
+    const amt = prNum(raw);
+    PR_TYPED.basic[id] = amt;
+    changed[id] = amt;
   }
+  const applied = Object.keys(changed).length;
 
   if (!applied) {
     const hint = document.getElementById('prBulkHint');
@@ -753,7 +786,11 @@ function prBulkSalaryApply() {
     return;
   }
 
-  prSaveSalaries();
+  // Not awaited: the modal closing and the table updating read from PR_TYPED,
+  // already set above, so there is no reason to make someone wait on the
+  // network for what looks instant — prSaveSalaries() itself toasts if the
+  // save actually fails.
+  prSaveSalaries(changed);
   prBulkSalaryClose();
   prRender();
   showToast(`Filled Basic Salary for ${applied} employee(s).`);
@@ -847,7 +884,10 @@ function prType(kind, id, value) {
   if (!row) return;
   if (kind === 'payable') PR_TYPED.payable[id] = value === '' ? null : prNum(value);
   else PR_TYPED[kind][id] = value;
-  if (kind === 'basic') prSaveSalaries();
+  // Dead in practice -- the grid's own Basic Salary cell is read-only text
+  // (Bulk-fill is the only way in, prBulkSalaryApply() above) -- kept correct
+  // anyway rather than left calling the old no-arg prSaveSalaries().
+  if (kind === 'basic') prSaveSalaries({ [id]: prNum(value) });
   if (kind === 'extra' || kind === 'reason' || kind === 'advance' || kind === 'advanceGiven' ||
       kind === 'advanceEmiPlan' || kind === 'advanceReason') prSaveExtra();
 
@@ -926,12 +966,19 @@ function prType(kind, id, value) {
     (shown.length !== PR_DATA.rows.length ? ' shown' : '') + ' with a salary';
 }
 
-function prClearSalaries() {
-  if (!confirm('Forget every saved basic salary in this browser?')) return;
+// Used to mean "in this browser"; a Basic Salary now lives on the server, so
+// this clears it for EVERYONE, not just this screen -- the confirm wording
+// says so plainly rather than quietly changing what a familiar button does.
+async function prClearSalaries() {
+  if (!confirm('This clears Basic Salary for EVERY employee, for everyone who opens Payroll Register or Salary Calculator — not just in this browser. Continue?')) return;
   PR_TYPED.basic = {};
-  try { localStorage.removeItem(PR_SALARY_KEY); } catch {}
+  PR_SALARY_CACHE = {};
+  try {
+    const r = await api('/api/salary/basic-salaries', 'DELETE');
+    if (r && r.error) { showToast(r.error, 'error'); return; }
+  } catch (e) { showToast('Could not clear — try again', 'error'); return; }
   prRender();
-  showToast('Saved salaries cleared');
+  showToast('Basic Salary cleared for everyone');
 }
 
 function prExport() {

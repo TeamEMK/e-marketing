@@ -10415,6 +10415,33 @@ function ensureTeamLeaderColumns() {
   return _teamLeaderCols;
 }
 
+// Basic Salary (2026-12-16): used to live in each browser's own localStorage
+// only — "Basic salaries are remembered in THIS BROWSER only... never sent
+// to the server" — which meant whatever one person typed on their own
+// device was invisible to everyone else, including an admin using "View as"
+// to check it (the whole point of View as is to render exactly what that
+// person's own session shows, and a browser's localStorage was never part of
+// that session to begin with). The user's own report, off a screenshot:
+// "Rotan ji ne salary add ki, mene refresh karliya, unki id me jake dekh
+// liya, fir bhi mujhe show nahi ho rahi hai." Same lazy-ALTER pattern as the
+// columns above.
+let _basicSalaryCol = null;
+function ensureBasicSalaryColumn() {
+  if (!_basicSalaryCol) _basicSalaryCol = (async () => {
+    try {
+      const [cols] = await db.query(`SHOW COLUMNS FROM users LIKE 'basic_salary'`);
+      if (!cols.length) await db.query(`ALTER TABLE users ADD COLUMN basic_salary DECIMAL(12,2) NULL`);
+      return true;
+    } catch (e) {
+      if (e.code === 'ER_DUP_FIELDNAME') return true;
+      console.error('users.basic_salary:', e.message);
+      _basicSalaryCol = null; // try again on the next request
+      return false;
+    }
+  })();
+  return _basicSalaryCol;
+}
+
 // Renames rows in place: row[nameKey] becomes the brand of the client in
 // row[idKey], or, for rows saved before the id was, of the client with that
 // name (clients.name is unique). A client with no brand, or a name no client
@@ -13212,12 +13239,14 @@ require('./backend/routes/emk-credentials')(app, {
 // (SALARY_VIEWER_IDS); anyone else now goes through canSeeSalary(), which
 // also honours an Access Control grant (2026-12-12). My Salary (your own
 // row) needs neither (2026-12-15, canSeeSalaryFor). Reads leave_requests;
-// writes nothing, and stores no salary: the amount is typed in on the page.
+// writes nothing itself, EXCEPT Basic Salary (2026-12-16, ensureBasicSalaryColumn
+// below) — everything else is still typed in on the page and never stored.
 require('./backend/routes/salary')(app, {
   db,
   requireAuth,
   canSeeSalary,
   canSeeSalaryFor,
+  ensureBasicSalaryColumn,
 });
 
 // Salary slip download, gated behind Simran Gurnani's approval for everyone

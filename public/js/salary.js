@@ -25,11 +25,16 @@ let SAL_SLIP_STATUS = 'none';
 
 // Monthly salary used to be typed in free-hand here, matching nothing. Since
 // 2026-12-14 it is read straight from the Payroll Register's own Bulk-fill
-// Basic Salary (payroll.js, localStorage key 'payrollBasicSalaries', keyed by
-// person not by month) and can only be changed there — both #salAmount and
-// #salAmountMine are now readonly. typeof-guarded because payroll.js's
-// prLoadSalaries() is a plain function, not something that needs that page
-// opened first, but defending against load order costs nothing.
+// Basic Salary and can only be changed there — both #salAmount and
+// #salAmountMine are now readonly. That figure itself moved off browser-only
+// localStorage onto the server on 2026-12-16 (one row per person,
+// /api/salary/basic-salaries) — a value typed on one device was invisible
+// everywhere else until then, including to an admin using "View as" to check
+// it. payroll.js's prLoadSalaries() stays a plain, synchronous function
+// reading a small cache, so this line is unchanged; loadSalaryPage() below
+// is what fills that cache now, since this page can open without the
+// Payroll Register ever having been opened first. typeof-guarded the same
+// as before — defending against load order costs nothing.
 function salBasicSalaryFor(empId) {
   try { return (typeof prLoadSalaries === 'function') ? Number(prLoadSalaries()[empId] || 0) : 0; }
   catch { return 0; }
@@ -208,6 +213,12 @@ function salMineAmountChanged() {
 }
 
 async function loadSalaryPage() {
+  // Basic Salary now lives on the server (2026-12-16), not this browser's
+  // localStorage, so unlike before this page cannot just read it synchronously
+  // off a key that was always already there — the cache has to be filled
+  // first, exactly once, same as payroll.js's own prLoad() does for itself.
+  if (typeof prFetchSalaries === 'function') await prFetchSalaries();
+
   const monthEl = document.getElementById('salMonth');
   // Default to the month just gone: payroll is run after a month ends, and the
   // current month's records are still being added to.
